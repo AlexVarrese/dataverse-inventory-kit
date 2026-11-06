@@ -18,6 +18,7 @@ skills/dataverse-inventory/
   scripts/validar-windows.ps1       roteiro de validação no Windows (o uso real é CMD)
   scripts/dvinv/
     cli.py        comandos: check escopo extract render all diff collectors snapshots buscar onde-usa impacto depende
+                  prompts onde-existe federar
     config.py     DEEP_DEFAULTS (núcleo + extras), EXTRAS, PROFILES (metadata_only), carga do yaml
     client.py     cliente HTTP read-only (keep-alive, gzip, retry/429, parallel, get_many, get_batch, entity_definitions)
     scope.py      regra única de escopo + filtro de componentes da Microsoft
@@ -29,6 +30,7 @@ skills/dataverse-inventory/
     residuos.py   uso e resíduos: última atividade, formulários fora de apps, candidatos a limpeza em ondas
     resumo.py     linha "N na org · M no escopo · processado" e tabela-resumo
     consulta.py   buscar/onde-usa/impacto/depende lendo só os CSVs do vault
+    federacao.py  onde-existe/federar: vários vaults (unidades) lidos juntos, sem nova extração
     render/       obsidian.py (orquestra), catalog, maps, navigation, structure, agents, bases, canvas
   tests/test_pipeline.py            pipeline completo contra uma org simulada (FakeClient)
   tests/test_regressao_p0.py        regressões (unittest)
@@ -156,7 +158,12 @@ python3 tests/test_regressao_p0.py    # unittest
 - Linhas de progresso no render (hoje fica alguns minutos sem mensagem).
 - Agrupar ocorrências do mesmo segredo no `SEC-01` (id por execução, sem relação com o valor).
 - Histórico de execução de cloud flows (lacuna real para diagnóstico de erro).
-- Visão consolidada entre unidades de negócio (juntar `Componentes.csv` de vários vaults).
+- Mesma chave nos dois CSVs: no ambiente de teste (out/2026), 36% das pontas do `Dependências.csv` não têm par em
+  `Componentes.csv` nem pelo GUID — equipes/BUs (dados, não componentes de solução), subcomponentes fora de
+  `solutioncomponent` (colunas, views, formulários), nós só da tabela `dependency` e arestas inferidas sem GUID.
+  `consulta.py` e `federacao.py` não são afetados (criam nós dos dois CSVs); quem cruza os CSVs de fora é. Opção:
+  incluir em `Componentes.csv` todo nó do grafo, marcado como "fora de solução"/"inferido". Só fazer se aparecer
+  consumidor externo real além do próprio kit.
 - Prompts de code review e de racionalização (o que remover ou reaproveitar), no padrão de `prompts/`.
 - Regras novas para as lacunas priorizadas em `references/boas-praticas.md`.
 - Lista `pular:` no yaml para coletores leves (só se houver necessidade real).

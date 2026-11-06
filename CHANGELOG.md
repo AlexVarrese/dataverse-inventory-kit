@@ -5,6 +5,19 @@
 Inventário de **100% dos componentes** e camada de consulta para agentes de IA (impacto de evolutivas e
 rastreamento de problemas sem ler o vault inteiro). Construído sobre a 0.5.0 (ainda sem tag).
 
+Federação de vaults (`onde-existe`, `federar`)
+- Vários vaults (unidades de negócio, ambientes) lidos juntos, sem nova extração nem credenciais: `--vault`
+  repetido, `ROTULO=pasta` ou só a pasta (do ambiente ou a raiz do vault, que entra com cada `Dataverse/<AMB>`).
+- `onde-existe <alvo>`: o componente em cada unidade (chave, tipo, dependentes, nota) e onde não há resultado.
+- `federar --saida <pasta>`: `00 Federação.md`, `Componentes federados.csv` (mesma chave em mais de uma unidade,
+  com `Mesmo GUID`), `Coincidências de nome.csv` (mesmo tipo e nome, chaves diferentes) e `Soluções federadas.csv`
+  (versão por unidade e divergência). Escopo de cada vault por padrão; `--todos` para o catálogo inteiro. Saída
+  determinística; só esses quatro arquivos são regravados.
+- Os nós vêm dos dois CSVs de cada vault (como em `buscar`), então a ponta de dependência sem linha em
+  `Componentes.csv` também entra. Leitura declarada na nota: mesma chave é origem provável comum, nome igual é
+  indício, ausência não prova ausência.
+- Consultas de um vault só continuam com um `--vault`; mais de um é recusado com mensagem.
+
 Camadas de solução por componente (extra `camadas`)
 - Antes só tabelas: agora todos os componentes **gerenciados** do escopo — tabelas, colunas custom (nativas com
   `deep.solution_layers_columns`), relacionamentos, option sets, formulários, views, web resources, plugin steps,

@@ -195,6 +195,8 @@ registros (código, definições, uso de campos, extras de dados), mesmo que o n
 | Rodar só algumas etapas | `... extract -c inventory.yaml --only webresources,forms --completar ultimo` |
 | Consultar impacto (sem config, em qualquer clone do vault) | `... onde-usa account.campo --vault Dataverse/<AMB>` · `impacto` · `depende` · `buscar` |
 | Comparar ambientes/datas | `... diff -c inventory.yaml --a <snapshot> --b <snapshot>` |
+| Isto existe em outra unidade? (vários vaults) | `... onde-existe <nome> --vault A=<vault A> --vault B=<vault B>` |
+| Visão consolidada de várias unidades | `... federar --vault A=<vault A> --vault B=<vault B> --saida Federação` |
 
 **Quem usa cada campo e o que dispara quando ele muda:** a nota de cada tabela tem a seção **Uso dos campos**
 (formulários e views em quantidade; eventos onChange, JavaScript, plugins, business rules, workflows, BPFs, actions

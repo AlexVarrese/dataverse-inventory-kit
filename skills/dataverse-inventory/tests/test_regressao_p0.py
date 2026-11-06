@@ -1307,5 +1307,94 @@ class TestCamadasDeSolucao(unittest.TestCase):
         self.assertTrue(changes._has_field(ctx.data, *need))
 
 
+
+class TestFederacao(unittest.TestCase):
+    """Vários vaults lidos juntos: mesma chave, nome igual com chave diferente, soluções e onde-existe."""
+
+    DEP_H = ["Origem", "Origem id", "Origem tipo", "Origem nome", "Relação", "Fonte", "Destino", "Destino id",
+             "Destino tipo", "Destino nome", "Nota origem", "Nota destino", "Origem no escopo", "Destino no escopo"]
+    COMP_H = ["Chave", "Tipo", "Código do tipo", "Nome", "Pai", "Id", "No escopo", "Só em soluções gerenciadas",
+              "Soluções", "Nota"]
+
+    def unidade(self, nome, amb, deps, comps, solucoes, run_id):
+        import csv as csv_mod
+        env = self.tmp / nome / "Dataverse" / amb
+        (env / "Soluções").mkdir(parents=True)
+        for fname, header, rows in (("Dependências.csv", self.DEP_H, deps), ("Componentes.csv", self.COMP_H, comps)):
+            with open(env / fname, "w", encoding="utf-8-sig", newline="") as fh:
+                csv_mod.writer(fh, delimiter=";", lineterminator="\n").writerows([header] + rows)
+        for uniq, ver, managed in solucoes:
+            (env / "Soluções" / f"{uniq}.md").write_text(
+                f"---\ntipo: solucao\nnome: {uniq}\nversao: {ver}\ngerenciada: {str(managed).lower()}\n"
+                "publisher: Contoso\n---\n# x\n", encoding="utf-8")
+        (env / "AGENT-INDEX.md").write_text(f"---\ntipo: indice-agente\nsnapshot: {run_id}\n---\n# x\n", encoding="utf-8")
+        return env
+
+    def setUp(self):
+        from dvinv import federacao
+        self.fed = federacao
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        js_a = ["webresource:contoso_/js/base.js", G(1), "webresource", "contoso_/js/base.js"]
+        js_b = ["webresource:contoso_/js/base.js", G(1), "webresource", "contoso_/js/base.js"]
+        tab = ["table:account", G(2), "table", "account"]
+        # unidade A: base.js (mesmo GUID em B), flow "Sincronizar cliente" com GUID próprio, solução 1.0
+        self.a = self.unidade("unidadeA", "PRD", [
+            js_a + ["web resource em formulário", "plataforma"] + tab
+            + ["Dataverse/PRD/WebResources/base.md", "Dataverse/PRD/Tabelas/account.md", "sim", "sim"],
+            [G(10), G(10), "flow", "Sincronizar cliente", "usa", "kit", "table:account", G(2), "table", "account",
+             "Dataverse/PRD/Processos/sync.md", "Dataverse/PRD/Tabelas/account.md", "sim", "sim"],
+        ], [["webresource:contoso_/js/base.js", "Web Resource", "61", "contoso_/js/base.js", "", G(1), "sim", "",
+             "ContosoBase", "Dataverse/PRD/WebResources/base.md"],
+            ["ponta-so-no-catalogo", "Web Resource", "61", "contoso_/js/so_a.js", "", G(3), "sim", "", "ContosoA",
+             "Dataverse/PRD/WebResources/so_a.md"]],
+            [("ContosoBase", "1.0.0.0", True), ("ContosoA", "2.0.0.0", False)], "20261015T120000Z")
+        # unidade B: base.js igual, mesmo flow com outro GUID, solução base em 1.1
+        self.b = self.unidade("unidadeB", "HML", [
+            js_b + ["web resource em formulário", "plataforma"] + tab
+            + ["Dataverse/HML/WebResources/base.md", "Dataverse/HML/Tabelas/account.md", "sim", "sim"],
+            [G(20), G(20), "flow", "Sincronizar cliente", "usa", "kit", "table:account", G(2), "table", "account",
+             "Dataverse/HML/Processos/sync.md", "Dataverse/HML/Tabelas/account.md", "sim", "sim"],
+        ], [], [("ContosoBase", "1.1.0.0", True)], "20261020T080000Z")
+
+    def test_federa_chave_nome_e_solucao(self):
+        fs = self.fed.fontes([str(self.tmp / "unidadeA"), f"B={self.b}"])
+        self.assertEqual([(f.label, f.extracao) for f in fs], [("unidadeA/PRD", "2026-10-15"), ("B", "2026-10-20")])
+        r = self.fed.federate(fs)
+        comp = {row[0]: row for row in r["componentes"]}
+        self.assertEqual(comp["webresource:contoso_/js/base.js"][3:6], [2, "unidadeA/PRD; B", "sim"])
+        self.assertIn("unidadeA/PRD: ContosoBase", comp["webresource:contoso_/js/base.js"][6])
+        self.assertIn("table:account", comp)
+        self.assertNotIn(G(10), comp, "GUID diferente não é a mesma chave")
+        self.assertNotIn("ponta-so-no-catalogo", comp, "só numa unidade")
+        nomes = {row[1]: row for row in r["nomes"]}
+        self.assertEqual(nomes["Sincronizar cliente"][2:], [2, f"unidadeA/PRD: {G(10)} | B: {G(20)}"])
+        sol = {row[0]: row for row in r["solucoes"]}
+        self.assertEqual(sol["ContosoBase"][1], 2)
+        self.assertEqual(sol["ContosoBase"][4], "sim", "versões diferentes")
+        self.assertEqual(sol["ContosoA"][1:3], [1, "unidadeA/PRD"])
+
+    def test_grava_deterministico_e_onde_existe(self):
+        fs = self.fed.fontes([f"A={self.a}", f"B={self.b}"])
+        out = self.tmp / "Federação"
+        self.fed.write(fs, out)
+        antes = {n: (out / n).read_bytes() for n in self.fed.FILES}
+        self.fed.write(self.fed.fontes([f"A={self.a}", f"B={self.b}"]), out)
+        self.assertEqual(antes, {n: (out / n).read_bytes() for n in self.fed.FILES}, "saída determinística")
+        nota = antes["00 Federação.md"].decode()
+        self.assertIn("não reúso aprovado", nota)
+        self.assertNotIn(b"\r\n", antes["Componentes federados.csv"])
+        oe = self.fed.cmd_onde_existe(fs, "so_a.js")
+        self.assertIn("com resultado: A · sem resultado: B", oe)
+        with self.assertRaises(SystemExit):
+            self.fed.fontes([f"A={self.a}", f"A={self.b}"])
+        from dvinv import cli as cli_mod
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            cli_mod.main(["onde-existe", "Sincronizar cliente", "--vault", f"A={self.a}", "--vault", f"B={self.b}"])
+        self.assertIn("com resultado: A, B", buf.getvalue())
+        with self.assertRaises(SystemExit):
+            cli_mod.main(["buscar", "x", "--vault", str(self.a), "--vault", str(self.b)])
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
