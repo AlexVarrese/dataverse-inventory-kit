@@ -15,6 +15,12 @@ do repositório do vault com --vault <pasta>, sem inventory.yaml nem credenciais
   prompts              grava ou atualiza os prompts do Copilot em <raiz do vault>/.github/prompts sem render
                        (--vault <raiz do vault> ou -c inventory.yaml) e mostra qual cópia da skill está em uso
 
+Federação — vários vaults (unidades de negócio, ambientes) lidos juntos; --vault repetido, ROTULO=pasta ou pasta
+(pasta do ambiente ou raiz do vault, que entra com cada Dataverse/<AMB>):
+  onde-existe <texto>  o componente em cada unidade (chave, tipo, nota) e em quais não há resultado
+  federar              grava em --saida (padrão ./Federação): 00 Federação.md, Componentes federados.csv,
+                       Coincidências de nome.csv, Soluções federadas.csv (--todos: catálogo inteiro, não só o escopo)
+
 Perfis: --profile metadata_only desliga e trava toda coleta que lê conteúdo ou registros.
 """
 
@@ -239,8 +245,9 @@ def print_prompts(root):
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="dvinv", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("command", choices=["check", "escopo", "extract", "render", "all", "diff", "collectors", "snapshots",
-                                        "buscar", "onde-usa", "impacto", "depende", "prompts"])
-    ap.add_argument("termo", nargs="?", help="buscar/onde-usa/impacto/depende: componente (nome, tabela.coluna, chave ou GUID)")
+                                        "buscar", "onde-usa", "impacto", "depende", "prompts", "onde-existe",
+                                        "federar"])
+    ap.add_argument("termo", nargs="?", help="buscar/onde-usa/impacto/depende/onde-existe: componente (nome, tabela.coluna, chave ou GUID)")
     ap.add_argument("-c", "--config", default="inventory.yaml")
     ap.add_argument("--only", help="lista de coletores separada por vírgula (ver 'collectors')")
     ap.add_argument("--extras", help="liga coletas de diagnóstico além do núcleo, separadas por vírgula: "
@@ -255,8 +262,10 @@ def main(argv=None):
     ap.add_argument("--completar", metavar="SNAPSHOT",
                     help="extract/all: completa um snapshot anterior (run_id, pasta ou 'ultimo') — roda o --only (ou, "
                          "sem --only, só o que falhou/faltou) e herda os demais coletores, declarando a origem")
-    ap.add_argument("--vault", help="consultas: pasta do ambiente no vault (ex. vault/Dataverse/PRD); prompts: raiz do "
-                    "vault; dispensa -c")
+    ap.add_argument("--vault", action="append", help="consultas: pasta do ambiente no vault (ex. vault/Dataverse/PRD); "
+                    "prompts: raiz do vault; dispensa -c. onde-existe/federar: repetir, um por unidade (ROTULO=pasta)")
+    ap.add_argument("--saida", default="Federação", help="federar: pasta onde gravar (padrão ./Federação)")
+    ap.add_argument("--todos", action="store_true", help="federar: catálogo inteiro de cada vault, não só o escopo")
     args = ap.parse_args(argv)
 
     if args.command == "collectors":
@@ -280,6 +289,25 @@ def main(argv=None):
     if args.no_snapshot:
         print("[dvinv] --no-snapshot é obsoleto: cada extração já é um snapshot próprio (opção ignorada)",
               file=sys.stderr)
+
+    if args.command in ("onde-existe", "federar"):
+        from . import federacao
+        if not args.vault:
+            sys.exit(f"{args.command} exige --vault, um por unidade (ex.: --vault A=a/Dataverse/PRD --vault B=b)")
+        fs = federacao.fontes(args.vault)
+        if args.command == "onde-existe":
+            if not args.termo:
+                sys.exit("onde-existe exige o termo (ex.: dvinv onde-existe contoso_/js/form.js --vault A=... --vault B=...)")
+            print(federacao.cmd_onde_existe(fs, args.termo, args.limite))
+        else:
+            r = federacao.write(fs, args.saida, args.todos)
+            print(f"[dvinv] federação de {len(fs)} pasta(s) em {Path(args.saida) / '00 Federação.md'}: "
+                  f"{len(r['componentes'])} componente(s) em mais de uma unidade, {len(r['nomes'])} coincidência(s) "
+                  f"de nome, {sum(1 for x in r['solucoes'] if x[1] > 1)} solução(ões) em comum")
+        return 0
+    if args.vault and len(args.vault) > 1:
+        sys.exit(f"{args.command} usa um --vault só (vários: onde-existe ou federar)")
+    args.vault = args.vault[0] if args.vault else None
 
     if args.command == "prompts":
         from .render import agents

@@ -5,6 +5,40 @@
 Inventário de **100% dos componentes** e camada de consulta para agentes de IA (impacto de evolutivas e
 rastreamento de problemas sem ler o vault inteiro). Construído sobre a 0.5.0 (ainda sem tag).
 
+Origem pelo publisher (`scope.origem`, padrão ligado)
+- Componente da Microsoft sem prefixo (web resources `Sales/…`, `AppCommon/…`, `cc_MscrmControls…`, Actions e flows
+  dos apps) saía só com o nome e entrava no escopo com `all: true` — num ambiente real, ~80% das notas. Agora o
+  catálogo diz a origem: soluções ocultas (`isvisible eq false`, novo `_solutions_hidden.json`) e publishers da
+  Microsoft provam que é do produto e o componente sai; `scope.exclude_publishers` (ex. `[Power CAT]`) tira
+  publishers inteiros. Sem prova, o componente **fica** (contado em `01 Ambiente`): customização gerenciada sem
+  prefixo (HML/PRD), camada `Active` e não gerenciado (DEV) não se perdem.
+- Web resource `cc_<controle>/…` herda a origem do controle PCF (PCF do cliente também gera `cc_`; o exemplo do yaml
+  deixou de sugerir `exclude_prefixes: [cc_]`).
+- Tabelas, colunas, formulários, papéis e option sets nativos continuam (dados e segurança); só os de publisher
+  excluído saem. Sem catálogo (etapa desligada ou falhou), vale a regra por nome, como antes.
+- Com `all: false`, componente de solução cujo publisher tem prefixo do escopo entra pela solução mesmo sem o prefixo
+  no nome (antes, processo gerenciado "Squad - Aprovar…" sumia). As notas passam a listar as soluções visíveis de
+  cada componente (antes `solucoes: []` para componente gerenciado fora de `scope.solutions`).
+- Ribbon: só botões que chamam web resource do escopo; botão que só chama JS nativo é contado e ignorado (era a
+  maior parte das dependências de botão e o hub `Main_system_library.js`). Botão nativo que chama JS do cliente fica.
+- Palavra-chave casa no início de um trecho do nome (`Contoso - X`, `Contoso.Plugins`), não no meio: `sd` casava todo
+  `msdyn…` e `ion` todo `…tion`.
+- O escopo do manifest ganhou `origem`, `exclude_publishers` e `microsoft_publishers`: snapshot anterior não serve de
+  base para `--completar`.
+
+Federação de vaults (`onde-existe`, `federar`)
+- Vários vaults (unidades de negócio, ambientes) lidos juntos, sem nova extração nem credenciais: `--vault`
+  repetido, `ROTULO=pasta` ou só a pasta (do ambiente ou a raiz do vault, que entra com cada `Dataverse/<AMB>`).
+- `onde-existe <alvo>`: o componente em cada unidade (chave, tipo, dependentes, nota) e onde não há resultado.
+- `federar --saida <pasta>`: `00 Federação.md`, `Componentes federados.csv` (mesma chave em mais de uma unidade,
+  com `Mesmo GUID`), `Coincidências de nome.csv` (mesmo tipo e nome, chaves diferentes) e `Soluções federadas.csv`
+  (versão por unidade e divergência). Escopo de cada vault por padrão; `--todos` para o catálogo inteiro. Saída
+  determinística; só esses quatro arquivos são regravados.
+- Os nós vêm dos dois CSVs de cada vault (como em `buscar`), então a ponta de dependência sem linha em
+  `Componentes.csv` também entra. Leitura declarada na nota: mesma chave é origem provável comum, nome igual é
+  indício, ausência não prova ausência.
+- Consultas de um vault só continuam com um `--vault`; mais de um é recusado com mensagem.
+
 Camadas de solução por componente (extra `camadas`)
 - Antes só tabelas: agora todos os componentes **gerenciados** do escopo — tabelas, colunas custom (nativas com
   `deep.solution_layers_columns`), relacionamentos, option sets, formulários, views, web resources, plugin steps,

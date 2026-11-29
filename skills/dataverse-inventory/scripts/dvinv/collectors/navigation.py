@@ -83,7 +83,7 @@ def collect_sitemaps(ctx):
         sid = r["sitemapid"].lower()
         name = r.get("sitemapnameunique") or r.get("sitemapname") or "SiteMap (clássico)"
         apps = apps_by_sitemap.get(sid, [])
-        reason = scope.reason(name, r.get("ismanaged"), sid) or (
+        reason = scope.reason(name, r.get("ismanaged"), sid, by_origin=True) or (
             "site map de app do escopo" if any(a.get("scope_reason") for a in apps) else None)
         if not reason:
             continue

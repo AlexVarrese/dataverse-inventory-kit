@@ -177,7 +177,7 @@ def collect_processes(ctx):
         for w in rows:
             cat = w.get("category")
             ent_ = w.get("primaryentity")
-            r_ = scope.reason(w.get("name"), w.get("ismanaged"), w["workflowid"]) or (
+            r_ = scope.reason(w.get("name"), w.get("ismanaged"), w["workflowid"], by_origin=True) or (
                 ent_ in scope.tables and w.get("ismanaged") is False)
             if r_ and ((cat == 5 and cfg.deep.get("flow_definitions")) or
                        (cat in (0, 2, 3, 4) and cfg.deep.get("process_definitions"))):
@@ -187,7 +187,7 @@ def collect_processes(ctx):
     for w in rows:
         ent = w.get("primaryentity")
         ent = None if ent in (None, "none") else ent
-        reason = scope.reason(w.get("name"), w.get("ismanaged"), w["workflowid"])
+        reason = scope.reason(w.get("name"), w.get("ismanaged"), w["workflowid"], by_origin=True)
         if not reason and ent in scope.tables and w.get("ismanaged") is False:
             reason = "table"
         if not reason:

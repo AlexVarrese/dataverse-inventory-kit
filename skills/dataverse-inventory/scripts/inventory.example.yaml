@@ -22,14 +22,23 @@ profile: padrao
 scope:
   # O que é "componente do cliente". Qualquer critério que bater inclui o componente.
   prefixes: [contoso_]                    # prefixo(s) do publisher; padrão de nome lógico
-  # keywords: [contoso]                   # default = prefixos sem "_" (casa nomes de processos/assemblies)
+  # keywords: [contoso]                   # default = prefixos sem "_"; casa no início de um trecho do nome
+                                          # ("Contoso - Aprovar", "Contoso.Plugins"), não no meio ("xcontoso")
   solutions: []                           # uniquenames de soluções a inventariar integralmente
   include_unmanaged: true                 # tudo que é não gerenciado (customização direta no ambiente)
-  exclude_prefixes: []                    # ex. [cc_] — bibliotecas de terceiros que entram por "não gerenciado"
+  exclude_prefixes: []                    # bibliotecas de terceiros que entram por "não gerenciado". Não use cc_:
+                                          # PCF do cliente também gera web resources cc_… (a origem já resolve)
   exclude_microsoft: true                 # descarta msdyn_, mscrm_, adx_… (publishers da Microsoft), mesmo dentro
                                           # das soluções do escopo; ribbons de tabelas da Microsoft não são lidos
                                           # (veja "De onde veio o escopo" em 01 Ambiente após a 1ª extração)
-  all: false                              # true = tudo da org (gera MUITO volume; use com cuidado)
+  origem: true                            # origem pelo publisher: o catálogo (todas as soluções, inclusive as
+                                          # ocultas da plataforma) prova o que é da Microsoft e isso sai do escopo;
+                                          # sem prova, o componente fica. Customização gerenciada sem prefixo, em
+                                          # solução de publisher do cliente, entra (HML/PRD). false = só por nome
+  # exclude_publishers: [Power CAT]       # publishers fora do inventário (nome de exibição ou uniquename)
+  # microsoft_publishers: ['^microsoft']  # regex dos publishers da Microsoft (vazio = padrão em scope.py)
+  all: false                              # true = tudo da org; com origem: true, tudo menos o que é comprovadamente
+                                          # da Microsoft/excluído — o jeito de não perder customização sem prefixo
 
 # O núcleo sempre roda: tudo o que foi customizado (com código, definições, privilégios, ribbons, catálogo de 100%,
 # dependências) e se está em uso (contagem de registros, preenchimento dos campos). Extras = diagnóstico, opt-in:

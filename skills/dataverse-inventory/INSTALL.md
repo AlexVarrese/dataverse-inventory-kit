@@ -100,6 +100,8 @@ tabela *De onde veio o escopo* em `01 Ambiente` e mova prefixos de terceiros par
 
 Quem clona o repositório consulta sem instalar nada além do Python: `grep` nos CSVs ou
 `python3 <skill>/scripts/dvinv.py onde-usa <alvo> --vault Dataverse/<AMB>` (sem `inventory.yaml` nem credenciais).
+Com os vaults de várias unidades na mesma máquina: `onde-existe <alvo> --vault A=<pasta> --vault B=<pasta>` e
+`federar` (ver `references/indice.md`).
 
 **Claude Code e GitHub Copilot no mesmo projeto (sem conflito):**
 

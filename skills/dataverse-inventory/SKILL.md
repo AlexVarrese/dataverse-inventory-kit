@@ -69,7 +69,8 @@ As skills `dv-*` podem **alterar** o ambiente; no contexto de inventário use-as
 - `references/findings.md` — regras dos achados automáticos e como validá-los.
 - `references/boas-praticas.md` — práticas do Microsoft Learn ligadas à evidência no vault, aos achados e às regras do solution checker.
 - `references/padrao-prompts.md` e `prompts/` — padrão de prompt e de resposta para impacto, diagnóstico, performance e arquitetura.
-- `references/indice.md` — consultas de impacto: grep nos CSVs do vault e `buscar`/`onde-usa`/`impacto`/`depende`.
+- `references/indice.md` — consultas de impacto: grep nos CSVs do vault e `buscar`/`onde-usa`/`impacto`/`depende`;
+  vários vaults juntos com `onde-existe` e `federar`.
 - `PROMPT.md` — prompt equivalente para agentes sem suporte a skills.
 
 ## Procedimento
@@ -107,7 +108,9 @@ As skills `dv-*` podem **alterar** o ambiente; no contexto de inventário use-as
    `armazenamento`, `historico` (importações de soluções), `camadas` (o que foi customizado direto no ambiente, por
    cima do deploy, em cada componente gerenciado), `binarios` (DLLs), `usuarios`; para
    acrescentar a um inventário pronto, `--extras <...> --completar ultimo`. Componentes da Microsoft (`msdyn_`,
-   `mscrm_`, `adx_`…) ficam fora do escopo por padrão (`scope.exclude_microsoft`). Se o cliente tiver repositórios Git, liste os clones locais em `repos:` — o pacote compara
+   `mscrm_`, `adx_`…) ficam fora do escopo por padrão (`scope.exclude_microsoft`); o que não tem prefixo sai pela
+   **origem pelo publisher** (`scope.origem`, padrão ligado: só com prova no catálogo — sem prova, fica). Publishers
+   que o cliente não quer no inventário: `scope.exclude_publishers` (ex. `[Power CAT]`). Se o cliente tiver repositórios Git, liste os clones locais em `repos:` — o pacote compara
    web resources e classes de plugin publicados com o código, procura segredos versionados e usa o
    código como evidência de uso de campo. Com `ilspycmd` no PATH e o extra `binarios`, compara métodos
    da DLL de produção com o repo. Coletores
@@ -139,6 +142,8 @@ As skills `dv-*` podem **alterar** o ambiente; no contexto de inventário use-as
      vault** (`references/indice.md`) — `grep ";<chave>;" Dependências.csv` ou `dvinv.py onde-usa|impacto|depende|buscar
      <alvo> --vault <pasta do ambiente>` — e abra só as notas que o resultado indicar. Não leia
      `08 Matriz de Dependências.md` nem os CSVs inteiros.
+   - Pergunta entre unidades ("isto já existe em outra área?"): `dvinv.py onde-existe <alvo> --vault A=<pasta>
+     --vault B=<pasta>`; visão consolidada com `federar`. Mesma chave ou nome igual é indício, não equivalência.
    - Valide cada achado antes de afirmá-lo: abra o JS, consulte via MCP, `dv-metadata` (schema) ou
      `dv-query` (dados), use `dv-solution` para exportar a solução quando precisar do XML, e cruze com o
      repositório de código quando houver. Vários achados são **candidatos** (ver `references/findings.md`).

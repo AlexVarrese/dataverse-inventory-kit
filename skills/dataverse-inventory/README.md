@@ -182,6 +182,27 @@ produto saem pela chave de assinatura do assembly (a mesma em qualquer ambiente)
 `exclude_prefixes` não contam como customizadas: não trazem a tabela para o escopo nem entram no uso de campos. Tabela da
 Microsoft com coluna do cliente continua no inventário pelas colunas. Para incluir: `scope.exclude_microsoft: false`.
 
+**Origem pelo publisher** (`scope.origem`, padrão ligado). Componente sem prefixo da Microsoft — web resources
+`Sales/…`, `cc_MscrmControls…`, Actions e flows instalados pelos apps — não dá para reconhecer pelo nome. O catálogo
+lê o vínculo de cada componente com todas as soluções, inclusive as **ocultas** (`isvisible = false`) pelas quais a
+plataforma instala os apps da Microsoft, e cada componente ganha uma origem:
+
+| Origem | Quando | Escopo |
+|---|---|---|
+| cliente | solução de publisher que não é da Microsoft nem excluído; camada `Active`; prefixo do escopo; não gerenciado | fica |
+| microsoft | só em soluções de publisher da Microsoft ou ocultas (Default/Basic/System não contam) | sai |
+| excluído | só em soluções de `scope.exclude_publishers` (ex. `[Power CAT]`), com ou sem as da Microsoft | sai |
+| indeterminada | nenhuma prova | **fica** (contado em `01 Ambiente`) |
+
+Web resource `cc_<controle>/…` é gerado para um controle PCF e herda a origem dele — PCF do cliente também gera
+`cc_`, então não use `exclude_prefixes: [cc_]`. Tabelas, colunas, formulários, papéis e option sets nativos continuam
+(dados e segurança dependem deles); só os de publisher excluído saem. Com `all: true`, o escopo é tudo menos o que é
+comprovadamente da Microsoft ou excluído: customização gerenciada sem prefixo (HML/PRD) e não gerenciada (DEV) não se
+perde. Com `all: false`, componente de solução cujo publisher tem prefixo do escopo entra pela solução, mesmo sem o
+prefixo no nome. No ribbon, só entram botões que chamam web resource do escopo (botão nativo que chama JS do cliente
+fica). `01 Ambiente` mostra quantos saíram por origem e quantos ficaram sem prova. Snapshot de versão anterior não
+serve de base para `--completar` (o escopo mudou): rode a extração completa uma vez.
+
 O perfil `metadata_only` (`profile:` no yaml) continua valendo por cima de tudo: trava a leitura de conteúdo e
 registros (código, definições, uso de campos, extras de dados), mesmo que o núcleo ou um extra peça.
 
@@ -195,6 +216,8 @@ registros (código, definições, uso de campos, extras de dados), mesmo que o n
 | Rodar só algumas etapas | `... extract -c inventory.yaml --only webresources,forms --completar ultimo` |
 | Consultar impacto (sem config, em qualquer clone do vault) | `... onde-usa account.campo --vault Dataverse/<AMB>` · `impacto` · `depende` · `buscar` |
 | Comparar ambientes/datas | `... diff -c inventory.yaml --a <snapshot> --b <snapshot>` |
+| Isto existe em outra unidade? (vários vaults) | `... onde-existe <nome> --vault A=<vault A> --vault B=<vault B>` |
+| Visão consolidada de várias unidades | `... federar --vault A=<vault A> --vault B=<vault B> --saida Federação` |
 
 **Quem usa cada campo e o que dispara quando ele muda:** a nota de cada tabela tem a seção **Uso dos campos**
 (formulários e views em quantidade; eventos onChange, JavaScript, plugins, business rules, workflows, BPFs, actions

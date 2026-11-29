@@ -20,7 +20,7 @@ GUIDISH = set("0123456789abcdef-")
 class Inventario:
     def __init__(self, vault_env_dir):
         self.dir = Path(vault_env_dir)
-        self.comp = {}                      # chave -> {chave, id, tipo, nome, pai, escopo, nota}
+        self.comp = {}                      # chave -> {chave, id, tipo, nome, pai, escopo, nota, alias, solucoes}
         self.into = defaultdict(list)       # destino -> [(origem, relação, fonte)]
         self.out = defaultdict(list)        # origem -> [(destino, relação, fonte)]
         self._load()
@@ -32,7 +32,7 @@ class Inventario:
 
     def _add(self, chave, **kw):
         c = self.comp.setdefault(chave, {"chave": chave, "id": "", "tipo": "", "nome": "", "pai": "", "escopo": False,
-                                         "nota": "", "alias": ""})
+                                         "nota": "", "alias": "", "solucoes": ""})
         for k, v in kw.items():
             if v and not c.get(k):
                 c[k] = v
@@ -58,7 +58,7 @@ class Inventario:
             for r in self._rows(comps):
                 # "No escopo" do catálogo = pertence a solução do escopo (mais amplo que o escopo das notas)
                 self._add(r.get("Chave") or r["Id"], id=r.get("Id"), tipo=r.get("Tipo"), nome=r.get("Nome"),
-                          pai=r.get("Pai"), nota=r.get("Nota"))
+                          pai=r.get("Pai"), nota=r.get("Nota"), solucoes=r.get("Soluções"))
         for c in self.comp.values():
             c["escopo"] = c["escopo"] or bool(c["nota"])
 

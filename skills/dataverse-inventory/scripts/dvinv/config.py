@@ -92,6 +92,9 @@ class Config:
     keywords: list = field(default_factory=list)
     exclude_prefixes: list = field(default_factory=list)
     exclude_microsoft: bool = True  # descarta prefixos dos publishers da Microsoft (scope.MICROSOFT_PREFIXES)
+    origin: bool = True             # scope.origem: descarta o que o catálogo prova ser da Microsoft (ver scope.py)
+    exclude_publishers: list = field(default_factory=list)   # scope.exclude_publishers: publishers fora do inventário
+    microsoft_publishers: list = field(default_factory=list)  # scope.microsoft_publishers: regex (vazio = padrão)
     solutions: list = field(default_factory=list)
     include_unmanaged: bool = True
     scope_all: bool = False
@@ -225,6 +228,9 @@ def load(path, overrides=None):
         keywords=[k.lower() for k in keywords],
         exclude_prefixes=[p.lower() for p in scope.get("exclude_prefixes", []) or []],
         exclude_microsoft=bool(scope.get("exclude_microsoft", True)),
+        origin=bool(scope.get("origem", True)),
+        exclude_publishers=[str(p) for p in scope.get("exclude_publishers", []) or []],
+        microsoft_publishers=[str(p) for p in scope.get("microsoft_publishers", []) or []],
         solutions=scope.get("solutions", []) or [],
         include_unmanaged=scope.get("include_unmanaged", True),
         scope_all=scope.get("all", False),

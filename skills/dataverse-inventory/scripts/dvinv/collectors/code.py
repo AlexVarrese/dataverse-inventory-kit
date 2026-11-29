@@ -48,7 +48,7 @@ def collect_plugins(ctx):
                 t.get("_pluginassemblyid_value") in ms_asms or (t.get("typename") or "").lower().startswith(MICROSOFT_ASSEMBLY_NAMES))}
     asm_scope = {}
     for a in asms:
-        r = scope.reason(a["name"], a.get("ismanaged"), a["pluginassemblyid"])
+        r = scope.reason(a["name"], a.get("ismanaged"), a["pluginassemblyid"], by_origin=True)
         if r and a["pluginassemblyid"] in ms_asms:  # entraria no escopo, mas é do produto: conta e descarta
             scope.excluded_microsoft["assembly assinado pela Microsoft"].add(a["name"].lower())
         elif r:
@@ -56,7 +56,7 @@ def collect_plugins(ctx):
     type_by_id = {t["plugintypeid"]: t for t in types}
     scoped_types = {t["plugintypeid"] for t in types if t["plugintypeid"] not in ms_types and (
                     t.get("_pluginassemblyid_value") in asm_scope
-                    or scope.reason(t.get("typename"), None, t["plugintypeid"]))}
+                    or scope.reason(t.get("typename"), None, t["plugintypeid"], by_origin=True))}
     ms_steps = 0
     asm_by_id = {a["pluginassemblyid"]: a for a in asms}
 
@@ -77,7 +77,8 @@ def collect_plugins(ctx):
             ms_steps += 1
             continue
         in_scope = (tid in scoped_types
-                    or scope.reason(s.get("name"), s.get("ismanaged"), s["sdkmessageprocessingstepid"], keyword_match=False)
+                    or scope.reason(s.get("name"), s.get("ismanaged"), s["sdkmessageprocessingstepid"], keyword_match=False,
+                                    by_origin=True)
                     or (handler_kind == "serviceendpoint" and entity in scope.tables))
         if not in_scope:
             continue
@@ -152,7 +153,7 @@ def collect_customapis(ctx):
     )
     out = []
     for a in apis:
-        reason = scope.reason(a["uniquename"], a.get("ismanaged"), a["customapiid"])
+        reason = scope.reason(a["uniquename"], a.get("ismanaged"), a["customapiid"], by_origin=True)
         if not reason:
             continue
         out.append({

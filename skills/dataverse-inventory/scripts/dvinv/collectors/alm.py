@@ -14,7 +14,7 @@ def collect_alm(ctx):
             "defaultvalue,ismanaged,isrequired,description"
             "&$expand=environmentvariabledefinition_environmentvariablevalue($select=value)")
         for d in defs:
-            reason = scope.reason(d["schemaname"], d.get("ismanaged"), d["environmentvariabledefinitionid"])
+            reason = scope.reason(d["schemaname"], d.get("ismanaged"), d["environmentvariabledefinitionid"], by_origin=True)
             if not reason:
                 continue
             vals = d.get("environmentvariabledefinition_environmentvariablevalue") or []
@@ -38,7 +38,8 @@ def collect_alm(ctx):
             "connectionreferences?$select=connectionreferenceid,connectionreferencelogicalname,"
             "connectionreferencedisplayname,connectorid,connectionid,ismanaged,statecode,modifiedon")
         for r in refs:
-            reason = scope.reason(r["connectionreferencelogicalname"], r.get("ismanaged"), r["connectionreferenceid"])
+            reason = scope.reason(r["connectionreferencelogicalname"], r.get("ismanaged"), r["connectionreferenceid"],
+                                  by_origin=True)
             if not reason:
                 continue
             out["connrefs"].append({
@@ -56,7 +57,7 @@ def collect_alm(ctx):
         cons = c.get_first_ok("connectors?$select=connectorid,name,displayname,connectortype,ismanaged,description",
                               "connectors?$select=connectorid,name,displayname,ismanaged")
         for k in cons:
-            reason = scope.reason(k.get("name"), k.get("ismanaged"), k["connectorid"])
+            reason = scope.reason(k.get("name"), k.get("ismanaged"), k["connectorid"], by_origin=True)
             if not reason:
                 continue
             out["connectors"].append({
