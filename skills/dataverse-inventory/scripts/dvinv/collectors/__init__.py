@@ -133,7 +133,9 @@ ALWAYS = ("environment", "solutions")  # baratos e com efeito no escopo (pertenc
 def _scope_signature(cfg):
     return {"prefixes": cfg.prefixes, "keywords": cfg.keywords, "solutions": cfg.solutions,
             "include_unmanaged": cfg.include_unmanaged, "all": cfg.scope_all, "exclude_prefixes": cfg.exclude_prefixes,
-            "exclude_microsoft": getattr(cfg, "exclude_microsoft", True)}
+            "exclude_microsoft": getattr(cfg, "exclude_microsoft", True), "origem": getattr(cfg, "origin", True),
+            "exclude_publishers": list(getattr(cfg, "exclude_publishers", []) or []),
+            "microsoft_publishers": list(getattr(cfg, "microsoft_publishers", []) or [])}
 
 
 def plan_base(ctx, base_dir, requested):
@@ -205,6 +207,12 @@ def _inherit(ctx, stg, name, base_dir, base_m):
             "origem": f"herdado de {base_dir.name}"}
 
 
+def _after(ctx, name):
+    """Depois do catálogo (coletado ou herdado): liga a origem pelo publisher para os coletores seguintes."""
+    if name == "catalog" and ctx.scope.load_catalog(ctx.data):
+        print("[dvinv]   origem pelo publisher ligada (catálogo × soluções, inclusive ocultas)", flush=True)
+
+
 def run(ctx, only=None, base=None):
     """Executa os coletores numa área de staging e publica um snapshot imutável (ver snapshot.py).
 
@@ -235,6 +243,7 @@ def run(ctx, only=None, base=None):
                 if ((base_m.get("collectors") or {}).get(name) or {}).get("status") in ("ok", "parcial"):
                     ctx.status[name] = _inherit(ctx, stg, name, base, base_m)
                     print(f"[dvinv]   ↺ {name}: herdado de {base.name}", flush=True)
+                    _after(ctx, name)
                 else:
                     ctx.status[name] = {"status": "nao-executado", "motivo": f"fora do --only e sem dado íntegro em {base.name}"}
                     ctx.gap(name, "coletor não executado nem herdado", f"falhou ou faltou em {base.name}",
@@ -287,6 +296,7 @@ def run(ctx, only=None, base=None):
                 st = {"status": "falhou", "motivo": "possível segredo não redigido nos dados gravados",
                       "origem": "coletado nesta execução", "arquivos": []}
             ctx.status[name] = st
+            _after(ctx, name)
 
         manifest = {
             "tool": "dvinv",
@@ -299,14 +309,10 @@ def run(ctx, only=None, base=None):
             "only": requested,
             "base": base.name if base_m is not None else None,
             "extras": list(getattr(ctx.cfg, "extras", []) or []),
-            "scope": {
-                "prefixes": ctx.cfg.prefixes, "keywords": ctx.cfg.keywords, "solutions": ctx.cfg.solutions,
-                "include_unmanaged": ctx.cfg.include_unmanaged, "all": ctx.cfg.scope_all,
-                "exclude_prefixes": ctx.cfg.exclude_prefixes,
-                "exclude_microsoft": getattr(ctx.cfg, "exclude_microsoft", True),
-            },
+            "scope": _scope_signature(ctx.cfg),
             "scope_breakdown": ctx.scope.breakdown(),
             "scope_excluded_microsoft": ctx.scope.excluded_summary(),
+            "scope_origin": ctx.scope.origin_summary(),
             "deep": ctx.cfg.deep,
             "collectors": ctx.status,
             "stats": ctx.stats,

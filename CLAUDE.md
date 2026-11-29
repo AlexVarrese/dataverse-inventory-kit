@@ -77,7 +77,12 @@ skills/dataverse-inventory/
   do escopo; plugins da Microsoft identificados pela **chave de assinatura** (`publickeytoken`) ou nome
   `Microsoft.`/`Adxstudio.` — nome sozinho não serve (há assemblies de cliente chamados `MS.Dynamics.…`); colunas
   `msdyn_…` e de `exclude_prefixes` não contam como customizadas (não trazem tabela nativa ao escopo nem entram no
-  uso de campos).
+  uso de campos). **Origem pelo publisher** (`scope.origem`, padrão ligado): depois do catálogo,
+  `Scope.load_catalog` cruza todos os vínculos componente × solução com as soluções visíveis e ocultas
+  (`_solutions_hidden`); só sai o que tem **prova** de ser da Microsoft (publisher ou solução oculta) ou de
+  `exclude_publishers`; sem prova, fica. `cc_<controle>/…` herda a origem do controle PCF (PCF do cliente também gera
+  `cc_`). Tabelas, papéis, formulários e option sets usam `by_origin="excluido"` (nativo continua). Ribbon: biblioteca
+  do cliente = web resource do escopo. Palavra-chave casa no início de um trecho do nome.
 
 ## Desempenho (onde o tempo vai)
 

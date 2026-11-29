@@ -53,6 +53,7 @@ def collect_solutions(ctx):
             "installed": day(s.get("installedon")),
             "modified": day(s.get("modifiedon")),
             "publisher": pub.get("friendlyname"),
+            "publisher_unique": pub.get("uniquename"),
             "publisher_prefix": pub.get("customizationprefix"),
             "description": s.get("description"),
             "in_scope": uname.lower() in wanted or bool(
@@ -98,5 +99,30 @@ def collect_solutions(ctx):
     for m in missing:
         ctx.gap("solutions", f"solução '{m}' configurada não existe neste ambiente", "não encontrada")
 
-    ctx.stats["solutions"] = {"org_total": len(out), "unmanaged": sum(1 for r in out if r["managed"] is False)}
+    hidden = _hidden_solutions(ctx) if getattr(cfg, "origin", True) else []
+    ctx.stats["solutions"] = {"org_total": len(out), "unmanaged": sum(1 for r in out if r["managed"] is False),
+                              **({"hidden": len(hidden)} if hidden else {})}
     ctx.data["solutions"] = out
+    if hidden:
+        ctx.data["_solutions_hidden"] = hidden
+
+
+def _hidden_solutions(ctx):
+    """Soluções ocultas (isvisible = false): a plataforma instala por elas os apps e as camadas internas da Microsoft.
+    Não viram nota nem entram nas listas; servem só para provar a origem de um componente (scope.origem). Sem elas,
+    componente da Microsoft aparece "só na Default" e não dá para distinguir de customização."""
+    try:
+        rows = ctx.client.get_all(
+            "solutions?$select=solutionid,uniquename,ismanaged"
+            "&$expand=publisherid($select=uniquename,friendlyname,customizationprefix)"
+            "&$filter=isvisible eq false")
+    except Exception as e:  # noqa: BLE001 — sem a lista, a origem fica "indeterminada" (e o componente fica no escopo)
+        ctx.gap("solutions", "soluções ocultas (origem pelo publisher)", e)
+        return []
+    out = []
+    for s in rows:
+        pub = s.get("publisherid") or {}
+        out.append({"id": s["solutionid"], "uniquename": s.get("uniquename"), "managed": s.get("ismanaged"),
+                    "publisher": pub.get("friendlyname"), "publisher_unique": pub.get("uniquename"),
+                    "publisher_prefix": pub.get("customizationprefix")})
+    return sorted(out, key=lambda r: (r["uniquename"] or "").lower())

@@ -1468,7 +1468,14 @@ def write_environment(v, d, manifest):
           f"- Prefixos excluídos: {', '.join(f'`{p}`' for p in sc.get('exclude_prefixes') or []) or '—'}",
           f"- Prefixos da Microsoft descartados: {'sim' if sc.get('exclude_microsoft', True) else 'não'}"
           + (" — " + ", ".join(f"`{p}` {n}" for p, n in (manifest.get("scope_excluded_microsoft") or {}).items())
-             if manifest.get("scope_excluded_microsoft") else ""), ""]
+             if manifest.get("scope_excluded_microsoft") else "")]
+    if "origem" in sc:
+        so = manifest.get("scope_origin") or {}
+        b += [f"- Origem pelo publisher: {'ligada' if sc.get('origem') else 'desligada'}"
+              + (f" · publishers excluídos: {', '.join(sc.get('exclude_publishers') or [])}" if sc.get("exclude_publishers") else "")
+              + (" — " + ", ".join(f"{k} {n}" for k, n in so.items()) if so else
+                 (" — sem catálogo nesta extração: valeu só a regra por nome" if sc.get("origem") else ""))]
+    b += [""]
     bd = manifest.get("scope_breakdown") or {}
     if bd:
         b += ["### De onde veio o escopo (componentes únicos por motivo × prefixo)", "",

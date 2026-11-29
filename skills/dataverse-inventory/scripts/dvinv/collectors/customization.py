@@ -31,7 +31,7 @@ def collect_commands(ctx):
     for r in rows:
         aid = r["appactionid"].lower()
         table = r.get("contextvalue") if str(r.get("context" + FV) or "").lower() in ("entity", "table", "tabela") else None
-        reason = scope.reason(r.get("uniquename") or r.get("name"), r.get("ismanaged"), aid) or (
+        reason = scope.reason(r.get("uniquename") or r.get("name"), r.get("ismanaged"), aid, by_origin=True) or (
             "comando em tabela do escopo" if table in scope.tables and r.get("ismanaged") is False else None)
         if not reason:
             continue

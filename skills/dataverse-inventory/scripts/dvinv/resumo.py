@@ -6,7 +6,7 @@ Usado no console/log (uma linha ao fim de cada coletor + tabela no fim da extra�
 ORG_KEYS = ("org_total", "org_definitions", "org_assemblies", "components")
 SCOPE_KEYS = ("scope", "assemblies")
 LABELS = {
-    "unmanaged": "não gerenciadas", "rows": "linhas", "types": "tipos", "types_unnamed": "tipos sem nome",
+    "unmanaged": "não gerenciadas", "hidden": "ocultas (provam origem)", "native_buttons_skipped": "botões só com JS nativo ignorados", "rows": "linhas", "types": "tipos", "types_unnamed": "tipos sem nome",
     "components_named": "com nome", "names_total": "nomes lidos", "custom": "custom",
     "native_customized": "nativas customizadas", "columns_custom": "colunas custom", "providers": "provedores",
     "providers_used": "provedores em uso", "elastic_org_total": "elásticas na org", "org_1n": "1:N na org",

@@ -30,7 +30,7 @@ def collect_security(ctx):
     roles_all = c.get_all("roles?$select=roleid,name,ismanaged,_businessunitid_value,_parentrootroleid_value")
     root_roles = [r for r in roles_all if root and r.get("_businessunitid_value") == root["businessunitid"]]
     for r in root_roles:
-        reason = scope.reason(r["name"], r.get("ismanaged"), r["roleid"])
+        reason = scope.reason(r["name"], r.get("ismanaged"), r["roleid"], by_origin="excluido")
         out["roles"].append({"id": r["roleid"], "name": r["name"], "managed": r.get("ismanaged"),
                              "scope_reason": reason, "solutions": scope.solutions_of(r["roleid"])})
     out["roles"].sort(key=lambda r: r["name"].lower())

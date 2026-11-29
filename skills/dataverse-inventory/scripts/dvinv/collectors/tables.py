@@ -62,7 +62,7 @@ def collect_tables(ctx):
         if e.get("IsIntersect"):
             continue
         ln = e["LogicalName"]
-        reason = scope.reason(ln, e.get("IsManaged"), e.get("MetadataId"), keyword_match=False)
+        reason = scope.reason(ln, e.get("IsManaged"), e.get("MetadataId"), keyword_match=False, by_origin="excluido")
         if reason == "unmanaged" and not e.get("IsCustomEntity"):
             reason = None  # nativa "unmanaged" sozinha não diz nada; vale pelas colunas abaixo
         ca = custom_attrs(e)
@@ -254,7 +254,7 @@ def collect_optionsets(ctx):
     sets = c.get_all("GlobalOptionSetDefinitions?$select=MetadataId,Name,DisplayName,IsCustomOptionSet,IsManaged,OptionSetType")
     out = []
     for s in sets:
-        reason = scope.reason(s["Name"], s.get("IsManaged"), s.get("MetadataId"))
+        reason = scope.reason(s["Name"], s.get("IsManaged"), s.get("MetadataId"), by_origin="excluido")
         if not reason or not s.get("IsCustomOptionSet"):
             continue
         out.append({

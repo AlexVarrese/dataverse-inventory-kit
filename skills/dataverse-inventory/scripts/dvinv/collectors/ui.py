@@ -65,7 +65,7 @@ def collect_webresources(ctx):
     ctx.data["_webresource_names"] = sorted({w["name"].lower() for w in allwr})
     out = []
     for w in allwr:
-        reason = scope.reason(w["name"], w.get("ismanaged"), w["webresourceid"], keyword_match=False)
+        reason = scope.reason(w["name"], w.get("ismanaged"), w["webresourceid"], keyword_match=False, by_origin=True)
         if not reason:
             continue
         t = w.get("webresourcetype")
@@ -247,7 +247,8 @@ def collect_forms(ctx):
     out = []
     for f in forms:
         ent = f.get("objecttypecode")
-        if ent not in scope.tables and not scope.reason(f.get("name"), f.get("ismanaged"), f["formid"], keyword_match=False):
+        if ent not in scope.tables and not scope.reason(f.get("name"), f.get("ismanaged"), f["formid"], keyword_match=False,
+                                                           by_origin="excluido"):
             continue
         rec = {
             "id": f["formid"], "name": f.get("name"), "entity": ent,
@@ -324,6 +325,19 @@ def collect_ribbons(ctx):
         return zipfile.ZipFile(io.BytesIO(raw)).read("RibbonXml.xml").decode("utf-8")
 
     ents = sorted(t for t in scope.tables if not scope.is_microsoft(t))  # tabela da Microsoft: ribbon do produto
+    # Biblioteca do cliente = web resource que entrou no escopo (mesma regra, com origem pelo publisher). Sem a etapa
+    # de web resources, vale a regra por nome. Botão nativo que chama JS do cliente continua (é customização).
+    # Biblioteca que não existe como web resource (referência quebrada) também vale pelo nome: é achado do cliente.
+    wr = ctx.data.get("webresources")
+    wr_scope = {w["name"].lower() for w in wr} if wr is not None else None
+    wr_known = set(ctx.data.get("_webresource_names") or []) if wr is not None else set()
+
+    def customer_lib(lib):
+        if wr_scope is not None and (lib in wr_scope or lib in wr_known):
+            return lib in wr_scope
+        return bool(scope.reason(lib, None, None))
+
+    native_only = 0
     for ent, d, err in c.get_batch(ents, lambda ent: (
             f"RetrieveEntityRibbon(EntityName=@p1,RibbonLocationFilter=@p2)?@p1='{ent}'"
             f"&@p2=Microsoft.Dynamics.CRM.RibbonLocationFilters'All'"), label="ribbons", size=10):
@@ -351,12 +365,14 @@ def collect_ribbons(ctx):
                 continue
             calls = commands[cmd]
             libs = [x["library"].lower() for x in calls]
-            # Só botões que chamam bibliotecas do cliente (nativos Microsoft ficam de fora).
-            if not any(scope.reason(lib, None, None) for lib in libs):
+            # Só botões que chamam bibliotecas do cliente (botão que só chama JS nativo fica de fora).
+            if not any(customer_lib(lib) for lib in libs):
+                native_only += 1
                 continue
             out.append({
                 "entity": ent, "button": (A_ID.search(attrs) or [None, None])[1],
                 "label": (A_LABEL.search(attrs) or [None, None])[1], "command": cmd, "calls": calls,
             })
-    ctx.stats["ribbons"] = {"scope": len(ents), "microsoft_skipped": len(scope.tables) - len(ents), "buttons": len(out)}
+    ctx.stats["ribbons"] = {"scope": len(ents), "microsoft_skipped": len(scope.tables) - len(ents), "buttons": len(out),
+                            "native_buttons_skipped": native_only}
     ctx.data["ribbons"] = out

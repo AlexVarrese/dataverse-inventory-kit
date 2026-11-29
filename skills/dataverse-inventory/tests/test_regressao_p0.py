@@ -1396,5 +1396,131 @@ class TestFederacao(unittest.TestCase):
         with self.assertRaises(SystemExit):
             cli_mod.main(["buscar", "x", "--vault", str(self.a), "--vault", str(self.b)])
 
+class TestOrigemPeloPublisher(unittest.TestCase):
+    """Origem pelo publisher (scope.origem): só sai do escopo o que o catálogo PROVA ser da Microsoft ou de publisher
+    excluído. Customização do cliente — gerenciada ou não, com ou sem prefixo — nunca se perde (DEV, HML e PRD)."""
+
+    SOLS = [  # soluções visíveis
+        {"id": G(10), "uniquename": "Default", "managed": False, "publisher": "Default Publisher"},
+        {"id": G(11), "uniquename": "ContosoCore", "managed": True, "publisher": "Contoso", "publisher_prefix": "contoso",
+         "in_scope": True},
+        {"id": G(12), "uniquename": "ContosoFluxos", "managed": True, "publisher": "Contoso Squad", "publisher_prefix": "cs"},
+        {"id": G(13), "uniquename": "SalesApp", "managed": True, "publisher": "Microsoft Dynamics 365",
+         "publisher_prefix": "msdynce"},
+        {"id": G(14), "uniquename": "CreatorKit", "managed": True, "publisher": "Power CAT", "publisher_prefix": "cat"},
+        {"id": G(15), "uniquename": "Active", "managed": False, "publisher": "Default Publisher"},
+    ]
+    HIDDEN = [{"id": G(16), "uniquename": "msdyn_AppInterno", "managed": True, "publisher": "Contoso Interno?"},
+              {"id": G(13), "uniquename": "SalesApp", "managed": True, "publisher": "Microsoft Dynamics 365"}]
+
+    def scope(self, members, names=None, **cfg_kw):
+        kw = dict(name="T", url="https://contoso.crm.dynamics.com", prefixes=["contoso_"], keywords=["contoso"],
+                  scope_all=True, exclude_publishers=["Power CAT"])
+        kw.update(cfg_kw)
+        sc = Scope(config_mod.Config(**kw))
+        data = {"solutions": self.SOLS, "_solutions_hidden": self.HIDDEN,
+                "catalog": {"members": [[ct, oid, sid, 0] for ct, oid, sid in members], "names": names or {}}}
+        self.assertTrue(sc.load_catalog(data))
+        return sc
+
+    def test_customizacao_nunca_se_perde(self):
+        sc = self.scope([(29, G(100), G(12)), (29, G(100), G(10)),   # gerenciado, sem prefixo, solução do cliente
+                         (61, G(101), G(10)),                          # gerenciado só na Default: sem prova → fica
+                         (61, G(102), G(13)), (61, G(102), G(15)),     # da Microsoft, mas customizado (Active) → fica
+                         (61, G(103), G(14)), (61, G(103), G(11))])    # Power CAT + solução do cliente → fica
+        self.assertEqual(sc.reason("Aprovar pedido", True, G(100), by_origin=True), "all")
+        self.assertEqual(sc.origin(G(100), "Aprovar pedido", True), "cliente")
+        self.assertEqual(sc.reason("Legado/x.js", True, G(101), by_origin=True), "all")
+        self.assertEqual(sc.origin(G(101), "Legado/x.js", True), "indeterminada")
+        self.assertIn("legado/x.js", sc.kept_undetermined)
+        self.assertEqual(sc.reason("Sales/x.js", True, G(102), by_origin=True), "all")
+        self.assertEqual(sc.reason("cat_x.js", True, G(103), by_origin=True), "solution")
+        self.assertEqual(sc.reason("Sem catalogo", False, G(999), by_origin=True), "unmanaged")  # DEV: não gerenciado
+        self.assertEqual(sc.origin(G(999), "contoso_novo.js", True), "cliente")                 # prefixo do escopo
+
+    def test_microsoft_e_publisher_excluido_saem(self):
+        sc = self.scope([(61, G(110), G(13)), (61, G(110), G(10)),   # só em solução da Microsoft (visível)
+                         (61, G(111), G(16)),                          # só em solução oculta
+                         (29, G(112), G(14)),                          # só Power CAT
+                         (29, G(113), G(14)), (29, G(113), G(13))])    # Power CAT + Microsoft
+        self.assertIsNone(sc.reason("Sales/ClientCommon.js", True, G(110), by_origin=True))
+        self.assertIsNone(sc.reason("AppCommon/x.js", True, G(111), by_origin=True))
+        self.assertIsNone(sc.reason("Rubric AI Grading Flow", True, G(112), by_origin=True))
+        self.assertEqual(sc.origin(G(113), "x", True), "excluido")
+        self.assertEqual(sc.origin_summary(), {"solução da Microsoft": 2, "publisher excluído": 1})
+        # sem by_origin (ex. papéis) ou só "excluido" (tabelas): o nativo da Microsoft continua
+        self.assertEqual(sc.reason("Sales/ClientCommon.js", True, G(110)), "all")
+        self.assertEqual(sc.reason("account", True, G(110), by_origin="excluido"), "all")
+        self.assertIsNone(sc.reason("cat_tabela", True, G(112), by_origin="excluido"))
+
+    def test_recurso_cc_herda_a_origem_do_controle_pcf(self):
+        names = {G(120): [66, "contoso_Contoso.TierPicker", None], G(121): [66, "MscrmControls.Grid.ReadOnlyGrid", None]}
+        sc = self.scope([(66, G(120), G(12)), (66, G(121), G(16))], names)
+        # PCF do cliente também gera cc_…: o prefixo sozinho não decide
+        self.assertEqual(sc.reason("cc_Contoso.TierPicker/bundle.js", True, G(130), keyword_match=False,
+                                   by_origin=True), "all")
+        self.assertEqual(sc.origin(G(130), "cc_Contoso.TierPicker/bundle.js", True), "cliente")
+        self.assertIsNone(sc.reason("cc_MscrmControls.Grid.ReadOnlyGrid/strings/x.1046.resx", True, G(131), by_origin=True))
+        self.assertEqual(sc.origin_summary(), {"recurso de controle PCF da Microsoft": 1})
+        self.assertEqual(sc.origin(G(132), "cc_Desconhecido.X/bundle.js", True), "indeterminada")  # sem controle: fica
+
+    def test_solucao_do_publisher_do_escopo_sem_scope_all(self):
+        # antes: com all: false, processo gerenciado sem prefixo no nome em solução do publisher do cliente sumia
+        sc = self.scope([(29, G(140), G(11))], scope_all=False)
+        self.assertEqual(sc.reason("Aprovar pedido (squad)", True, G(140), by_origin=True), "solution")
+        self.assertEqual(sc.solutions_of(G(140)), ["ContosoCore"])
+
+    def test_sem_catalogo_vale_a_regra_por_nome(self):
+        sc = Scope(config_mod.Config(name="T", url="https://x", prefixes=["contoso_"], scope_all=True))
+        self.assertFalse(sc.load_catalog({"solutions": self.SOLS}))
+        self.assertIsNone(sc.origin(G(110), "Sales/ClientCommon.js", True))
+        self.assertEqual(sc.reason("Sales/ClientCommon.js", True, G(110), by_origin=True), "all")
+        self.assertEqual(sc.origin_summary(), {})
+        off = Scope(config_mod.Config(name="T", url="https://x", scope_all=True, origin=False))
+        self.assertFalse(off.load_catalog({"catalog": {"members": [[61, G(110), G(13), 0]]}, "solutions": self.SOLS}))
+
+    def test_palavra_chave_no_inicio_de_um_trecho(self):
+        from dvinv.scope import keyword_hit
+        self.assertTrue(keyword_hit("contoso", "contoso - aprovar pedido"))
+        self.assertTrue(keyword_hit("contoso", "[pa] contoso_x"))
+        self.assertTrue(keyword_hit("contoso", "contosovendas.plugins"))
+        self.assertFalse(keyword_hit("ion", "autonomous_case_operation"))  # antes: "ion" casava todo "-tion"
+        self.assertFalse(keyword_hit("sd", "msdynaib_answermatch"))      # antes: "sd" casava todo "msdyn"
+        sc = Scope(config_mod.Config(name="T", url="https://x", keywords=["ion", "contoso"]))
+        self.assertIsNone(sc.reason("Configuration Action", True, None))
+        self.assertEqual(sc.reason("ION - Atualizar cliente", True, None), "keyword")
+
+    def test_ribbon_ignora_botao_que_so_chama_js_nativo(self):
+        from types import SimpleNamespace
+        from dvinv.collectors import ui
+        xml = ('<RibbonDefinitions><Button Id="Mscrm.Form.account.Delete" Command="Mscrm.DeletePrimaryRecord"/>'
+               '<Button Id="Mscrm.Form.account.Assign" Command="Mscrm.AssignPrimaryRecord"/>'
+               '<Button Id="contoso.Sync" Command="contoso.cmd.Sync"/>'
+               '<CommandDefinition Id="Mscrm.DeletePrimaryRecord"><Actions><JavaScriptFunction '
+               'Library="$webresource:Main_system_library.js" FunctionName="XrmCore.Commands.Delete"/></Actions></CommandDefinition>'
+               '<CommandDefinition Id="Mscrm.AssignPrimaryRecord"><Actions><JavaScriptFunction '
+               'Library="$webresource:contoso_/js/assign.js" FunctionName="assign"/></Actions></CommandDefinition>'
+               '<CommandDefinition Id="contoso.cmd.Sync"><Actions><JavaScriptFunction '
+               'Library="$webresource:contoso_/js/erp.js" FunctionName="sync"/></Actions></CommandDefinition>'
+               '</RibbonDefinitions>')
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("RibbonXml.xml", xml)
+        import base64
+        payload = {"CompressedEntityXml": base64.b64encode(buf.getvalue()).decode()}
+        client = SimpleNamespace(get_batch=lambda ents, path, **kw: [(e, payload, None) for e in ents])
+        cfg = config_mod.Config(name="T", url="https://x", prefixes=["contoso_"], scope_all=True)
+        sc = Scope(cfg)
+        sc.tables = {"account"}
+        ctx = SimpleNamespace(client=client, scope=sc, cfg=cfg, stats={}, gap=lambda *a, **k: None,
+                              data={"webresources": [{"name": "contoso_/js/assign.js"}],  # Main_system_library: fora
+                                    "_webresource_names": ["main_system_library.js", "contoso_/js/assign.js"]})
+        ui.collect_ribbons(ctx)
+        got = {b["button"] for b in ctx.data["ribbons"]}
+        # nativo que chama JS do cliente fica (é customização); referência quebrada do cliente fica (vale o nome)
+        self.assertEqual(got, {"Mscrm.Form.account.Assign", "contoso.Sync"})
+        self.assertEqual(ctx.stats["ribbons"]["native_buttons_skipped"], 1)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

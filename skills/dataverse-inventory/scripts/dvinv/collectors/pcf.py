@@ -64,7 +64,7 @@ def collect_pcf(ctx):
     for r in rows:
         name = r.get("name") or ""
         used = usage.get(name.lower(), [])
-        reason = scope.reason(name, r.get("ismanaged"), r["customcontrolid"]) or (
+        reason = scope.reason(name, r.get("ismanaged"), r["customcontrolid"], by_origin=True) or (
             "usado em formulário do escopo" if any(u["entity"] in scope.tables for u in used) else None)
         if not reason:
             continue

@@ -300,7 +300,12 @@ def route(path):
     if p.startswith("organizations"):
         return [{"name": "contoso", "isauditenabled": False, "plugintracelogsetting": 0, "plugintracelogsetting" + FV: "Off",
                  "languagecode": 1046, "createdon": "2021-01-01T00:00:00Z"}]
+    if p.startswith("solutions") and "isvisible eq false" in p:  # ocultas: só provam a origem (scope.origem)
+        return [{"solutionid": G(15), "uniquename": "msdyn_AppInterno", "ismanaged": True,
+                 "publisherid": {"uniquename": "microsoftcorporation", "friendlyname": "MicrosoftCorporation",
+                                 "customizationprefix": "msdyn"}}]
     if p.startswith("solutions"):
+        assert "isvisible eq true" in p
         return [{"solutionid": G(10), "uniquename": "Default", "friendlyname": "Default", "ismanaged": False, "publisherid": {}},
                 {"solutionid": G(11), "uniquename": "ContosoCore", "friendlyname": "Contoso Core", "version": "1.2.0.0",
                  "ismanaged": False, "publisherid": {"friendlyname": "Contoso", "customizationprefix": "contoso"}}]
@@ -983,6 +988,11 @@ def main():
         acc = next(r for r in st["annotations"]["by_table"] if r["table"] == "account")
         assert acc["bytes"] == 1000 * (date.today().year - 2008 + 1), acc  # partição por ano após estouro
         assert st["audit"]["by_table"][0]["table"] == "account" and st["audit"]["oldest"] == "2022-07-19"
+        hid = json.loads((snap / "_solutions_hidden.json").read_text())
+        assert [h["uniquename"] for h in hid] == ["msdyn_AppInterno"], hid  # oculta: prova origem, não vira nota
+        assert not (cfg.vault_dir / "Soluções" / "msdyn_AppInterno.md").exists()
+        amb = (cfg.vault_dir / "01 Ambiente.md").read_text()
+        assert "- Origem pelo publisher: ligada" in amb, amb[:3000]
         check_dependencies(cfg, v.derived_dir)
         check_security_pcf(cfg, snap, fnd)
         check_catalog_index(cfg, snap, v.derived_dir)
