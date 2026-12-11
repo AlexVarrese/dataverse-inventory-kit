@@ -73,6 +73,24 @@ def mdtable(headers, rows):
     return "\n".join(out) + "\n"
 
 
+def contract_block(c):
+    """Seção "Contrato (entrada e saída)" do processo: o que quem chama envia e recebe (gatilho/argumentos/resposta)."""
+    if not c:
+        return []
+    b = ["", "## Contrato (entrada e saída)", "", f"- Chamada: {c.get('chamada') or '—'}"]
+    if c.get("mensagem"):  # Action clássica: o nome da mensagem é o que vai na URL da Web API
+        b += [f"- Mensagem: `{c['mensagem']}`"]
+    if c.get("origem") == "inferido":
+        b += ["- Entrada inferida das referências `triggerBody()` (gatilho Power Apps v1 não tem esquema)"]
+    b += ["", "### Entrada", "", mdtable(["Nome", "Tipo", "Obrigatório", "Descrição"],
+                                         [[n, t, bool(o), d] for n, t, o, d in c.get("entrada") or []]),
+          "### Saída", "", mdtable(["Nome", "Tipo", "Descrição"], [list(x) for x in c.get("saida") or []])]
+    if c.get("respostas"):
+        b += ["- Respostas: " + "; ".join(f"{n} ({k}{' ' + s if s else ''}, {q} campo(s))"
+                                         for n, k, s, q in c["respostas"]), ""]
+    return b
+
+
 def split_frontmatter(text):
     if text.startswith("---\n"):
         end = text.find("\n---\n", 4)
@@ -686,6 +704,7 @@ def _render_into(v, d):
                 b += [f"- Condições: {p.get('conditions')} · tratamentos de erro (runAfter Failed/TimedOut): "
                       f"{p.get('error_handlers')} · profundidade máx.: {p.get('max_depth')}",
                       "- Tipos de ação: " + ", ".join(f"{k} ({n})" for k, n in p["action_types"].items())]
+        b += contract_block(p.get("contract"))
         if p.get("field_refs"):
             b += ["", f"**Colunas citadas ({len(p['field_refs'])}):** " + ", ".join(f"`{f}`" for f in p["field_refs"])]
         if p.get("outline"):

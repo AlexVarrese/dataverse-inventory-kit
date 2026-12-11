@@ -81,6 +81,7 @@ def parse_flow(clientdata):
     triggers = definition.get("triggers") or {}
     if triggers:
         name, trig = next(iter(triggers.items()))
+        info["contract"] = flow_contract(definition, name, trig, clientdata)
         info["trigger"] = classify_trigger(trig)
         op = ((trig.get("inputs") or {}).get("host") or {}).get("operationId")
         info["trigger_detail"] = f"{name} ({op})" if op else name
@@ -147,6 +148,137 @@ def parse_flow(clientdata):
     info["http_hosts"] = sorted(hosts)
     info["action_types"] = dict(types.most_common())
     return info
+
+
+# ---- Contrato de entrada e saída (quem chama o processo: integração, teste de carga) ----
+# Só nomes, tipos e obrigatoriedade: valores de exemplo e expressões do corpo nunca são gravados.
+DV_MESSAGE = {1: "Create", 2: "Delete", 3: "Update", 4: "Create ou Update", 5: "Create ou Delete",
+              6: "Update ou Delete", 7: "Create, Update ou Delete"}
+JSON_TYPE = {"string": "String", "integer": "Integer", "number": "Number", "boolean": "Boolean", "object": "Object",
+             "array": "Array"}
+# Parâmetro de gatilho "Power Apps" (v1): não tem esquema, só a referência no corpo do flow
+POWERAPPS_V1_RE = re.compile(r"triggerBody\(\)\??\[\s*'([^']+)'\s*\]")
+
+
+def _short(text, n=160):
+    t = " ".join(str(text or "").split())
+    return t if len(t) <= n else t[:n - 1].rstrip() + "…"
+
+
+def schema_fields(schema, out=False):
+    """JSON schema (gatilho manual/HTTP, resposta) → [[nome, tipo, obrigatório, descrição]] (saída: sem obrigatório).
+    O nome é a chave que vai no corpo; o título que a tela mostra fica na descrição."""
+    if not isinstance(schema, dict):
+        return []
+    req = {str(r) for r in schema.get("required") or [] if isinstance(r, str)}
+    rows = []
+    for k, p in (schema.get("properties") or {}).items():
+        p = p if isinstance(p, dict) else {}
+        t = p.get("type")
+        t = t[0] if isinstance(t, list) and t else t
+        tipo = JSON_TYPE.get(t, str(t) if t else "?")
+        extra = p.get("format") or p.get("x-ms-content-hint")
+        if extra:
+            tipo += f" ({extra})"
+        if tipo.startswith("Array") and isinstance(p.get("items"), dict) and p["items"].get("type"):
+            tipo += f" de {JSON_TYPE.get(p['items']['type'], p['items']['type'])}"
+        desc = " — ".join(x for x in (_short(p.get("title"), 80) if p.get("title") not in (None, k) else "",
+                                       _short(p.get("description"))) if x)
+        rows.append([k, tipo, desc] if out else [k, tipo, k in req, desc])
+    return rows
+
+
+def flow_contract(definition, trig_name, trig, clientdata):
+    """→ {"chamada", "entrada", "saida", "respostas", "origem"} do cloud flow."""
+    trig = trig or {}
+    kind = (trig.get("kind") or "").lower()
+    inputs = trig.get("inputs") if isinstance(trig.get("inputs"), dict) else {}
+    c = {"chamada": None, "entrada": [], "saida": [], "respostas": [], "origem": None}
+    t = (trig.get("type") or "").lower()
+    if t == "request":
+        if kind == "powerapp":  # Power Apps (v1): os parâmetros são criados por "Perguntar no Power Apps"
+            c["chamada"] = "Power Apps (v1)"
+            c["entrada"] = [[n, "String", True, "inferido de triggerBody()"]
+                            for n in sorted(set(POWERAPPS_V1_RE.findall(clientdata or "")))]
+            c["origem"] = "inferido"
+        else:
+            label = {"http": "HTTP", "button": "Manual / child flow", "powerappv2": "Power Apps (V2)",
+                     "teamsbot": "Teams", "virtualagent": "Copilot Studio"}.get(kind, kind or "Request")
+            method = inputs.get("method")
+            path = inputs.get("relativePath")
+            c["chamada"] = " ".join(x for x in (label, method, f"/{path.lstrip('/')}" if path else None) if x)
+            c["entrada"] = schema_fields(inputs.get("schema"))
+            c["origem"] = "esquema"
+    elif t == "recurrence":
+        rec = trig.get("recurrence") or {}
+        c["chamada"] = f"Agendado: a cada {rec.get('interval', '?')} {rec.get('frequency', '?')}"
+    else:
+        op = (inputs.get("host") or {}).get("operationId")
+        params = inputs.get("parameters") or {}
+        if op == "SubscribeWebhookTrigger":
+            msg = params.get("subscriptionRequest/message")
+            tab = params.get("subscriptionRequest/entityname")
+            cols = [a.strip().lower() for a in str(params.get("subscriptionRequest/filteringattributes") or "").split(",")
+                    if a.strip()]
+            c["chamada"] = (f"Dataverse: {DV_MESSAGE.get(msg, '?' if msg is None else msg)} de {tab or '?'}"
+                            + (f", colunas de filtro: {', '.join(cols)}" if cols else ""))
+            c["origem"] = "gatilho"
+        else:
+            c["chamada"] = f"Conector: {trig_name}" + (f" ({op})" if op else "")
+    seen = set()
+
+    def walk(actions):
+        for name, a in (actions or {}).items():
+            if not isinstance(a, dict):
+                continue
+            if a.get("type") == "Response":
+                ai = a.get("inputs") if isinstance(a.get("inputs"), dict) else {}
+                fields = schema_fields(ai.get("schema"), out=True)
+                if not fields and isinstance(ai.get("body"), dict):  # sem esquema: só as chaves do corpo
+                    fields = [[k, "?", "chave do corpo"] for k in ai["body"]]
+                c["respostas"].append([name.replace("_", " "), (a.get("kind") or "Http"),
+                                       str(ai.get("statusCode", "")) or None, len(fields)])
+                for f in fields:
+                    if f[0] not in seen:
+                        seen.add(f[0])
+                        c["saida"].append(f)
+            walk(a.get("actions"))
+            walk((a.get("else") or {}).get("actions"))
+            for case in (a.get("cases") or {}).values():
+                walk((case or {}).get("actions"))
+            walk((a.get("default") or {}).get("actions"))
+    walk((definition or {}).get("actions"))
+    return c
+
+
+XAML_PROP_RE = re.compile(r'<x:Property\s+Name="([^"]+)"\s+Type="(In|Out)Argument\(([^"]*)\)"\s*>(.*?)</x:Property>', re.S)
+XAML_ATTR_RE = re.compile(r'Argument(\w+)Attribute\s+Value="([^"]*)"')
+XAML_TYPE = {"x:String": "String", "x:Int32": "Integer", "x:Boolean": "Boolean", "s:DateTime": "DateTime",
+             "x:Decimal": "Decimal", "x:Double": "Float", "mxs:EntityReference": "EntityReference",
+             "mxs:Entity": "Entity", "mxs:EntityCollection": "EntityCollection", "mxs:Money": "Money",
+             "mxs:OptionSetValue": "Picklist"}
+
+
+def xaml_arguments(xaml):
+    """Argumentos de Action clássica (XAML `x:Members`) → (entrada, saída).
+    Entrada: [[nome, tipo, obrigatório, descrição]]; saída: [[nome, tipo, descrição]]. `InputEntities` e
+    `CreatedEntities` (internos, sem ArgumentDirection) ficam de fora; Target (ação vinculada) fica."""
+    ent, sai = [], []
+    for name, direction, typ, body in XAML_PROP_RE.findall(xaml or ""):
+        attrs = dict(XAML_ATTR_RE.findall(body))
+        if "Direction" not in attrs:
+            continue
+        tipo = XAML_TYPE.get(typ.strip(), typ.strip().split(":")[-1] or "?")
+        if attrs.get("Entity"):
+            tipo += f" ({attrs['Entity']})"
+        desc = _short(attrs.get("Description"))
+        if attrs.get("Target") == "True":
+            desc = " — ".join(x for x in ("registro da ação vinculada", desc) if x)
+        if direction == "In" and attrs.get("Direction", "Input") != "Output":
+            ent.append([name, tipo, attrs.get("Required") == "True", desc])
+        else:
+            sai.append([name, tipo, desc])
+    return ent, sai
 
 
 def collect_processes(ctx):
@@ -237,6 +369,10 @@ def collect_processes(ctx):
                                               if a.lower() in all_fields})
                 rec["secret_hits"] = secrets.scan(text)
                 rec["envvar_refs"], rec["customapi_refs"] = named_refs(text)
+                if cat == 3:  # Action clássica: argumentos de entrada e saída do XAML
+                    ent, sai = xaml_arguments(d.get("xaml"))
+                    rec["contract"] = {"chamada": "Action (POST)", "mensagem": w.get("uniquename"), "entrada": ent,
+                                       "saida": sai, "respostas": [], "origem": "xaml"}
             except Exception as e:  # noqa: BLE001
                 ctx.gap("processes", f"definição de {w.get('name')}", e)
         if w.get("triggeronupdateattributelist"):

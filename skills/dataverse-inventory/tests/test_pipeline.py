@@ -586,6 +586,12 @@ def check_vault(vault_dir, vault_root):
         if n["type"] == "file":
             assert (vault_root / n["file"]).exists(), n["file"]
     assert not (vault_dir / "Soluções" / "Default.md").exists(), "solução de sistema virou nota"
+    # contrato do processo: o flow com gatilho Dataverse diz o evento; workflow clássico não ganha a seção
+    flow_note = next(p for p in (vault_dir / "Processos" / "Cloud Flows").glob("*.md") if "Sync conta" in p.name)
+    text = flow_note.read_text(encoding="utf-8")
+    assert "## Contrato (entrada e saída)" in text and "- Chamada: Dataverse: ? de account" in text, text[:1500]
+    wf = next(p for p in (vault_dir / "Processos" / "Workflows").glob("*.md") if "Atualiza projeto" in p.name)
+    assert "## Contrato" not in wf.read_text(encoding="utf-8")
     return md
 
 

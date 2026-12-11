@@ -1548,5 +1548,97 @@ class TestOrigemPeloPublisher(unittest.TestCase):
         self.assertEqual(ctx.stats["ribbons"]["native_buttons_skipped"], 1)
 
 
+class TestContratoDeProcessos(unittest.TestCase):
+    """Entrada e saída de cloud flows e Actions clássicas (para quem chama: integração, teste de carga)."""
+
+    def flow(self, trig, actions=None):
+        from dvinv.collectors.processes import parse_flow
+        return parse_flow(json.dumps({"properties": {"definition": {"triggers": {"gatilho": trig},
+                                                                       "actions": actions or {}}}}))["contract"]
+
+    def test_http_com_esquema_e_respostas_aninhadas(self):
+        trig = {"type": "Request", "kind": "Http", "inputs": {"method": "POST", "relativePath": "clientes/{id}", "schema": {
+            "type": "object", "required": ["documento"],
+            "properties": {"documento": {"type": "string", "title": "CPF ou CNPJ"},
+                           "data": {"type": "string", "format": "date-time"},
+                           "itens": {"type": "array", "items": {"type": "integer"}}, "livre": {}}}}}
+        ok = {"type": "Response", "kind": "Http", "inputs": {"statusCode": 200, "body": "@body('x')", "schema": {
+            "type": "object", "properties": {"nome": {"type": "string"}, "score": {"type": "number"}}}}}
+        erro = {"type": "Response", "kind": "Http", "inputs": {"statusCode": 400,
+                                                                "body": {"erro": "@{outputs('y')}", "nome": "x"}}}
+        c = self.flow(trig, {"Cond": {"type": "If", "actions": {"Ok": ok}, "else": {"actions": {"Erro_cliente": erro}}}})
+        self.assertEqual(c["chamada"], "HTTP POST /clientes/{id}")
+        self.assertEqual(c["entrada"], [["documento", "String", True, "CPF ou CNPJ"], ["data", "String (date-time)", False, ""],
+                                        ["itens", "Array de Integer", False, ""], ["livre", "?", False, ""]])
+        self.assertEqual(c["saida"], [["nome", "String", ""], ["score", "Number", ""], ["erro", "?", "chave do corpo"]])
+        self.assertEqual(c["respostas"], [["Ok", "Http", "200", 2], ["Erro cliente", "Http", "400", 2]])
+        self.assertNotIn("outputs('y')", json.dumps(c), "valores e expressões do corpo nunca são gravados")
+
+    def test_power_apps_v2_v1_dataverse_e_agendado(self):
+        v2 = self.flow({"type": "Request", "kind": "PowerAppV2", "inputs": {"schema": {"type": "object", "required": ["text"],
+                        "properties": {"text": {"type": "string", "title": "Conta"}, "boolean": {"type": "boolean",
+                                                                                                  "title": "Ativo"}}}}},
+                       {"Responder": {"type": "Response", "kind": "PowerApp", "inputs": {"statusCode": 200, "schema": {
+                           "type": "object", "properties": {"resultado": {"type": "string", "title": "Resultado"}}}}}})
+        self.assertEqual(v2["chamada"], "Power Apps (V2)")
+        self.assertEqual(v2["entrada"][0], ["text", "String", True, "Conta"])
+        self.assertEqual(v2["saida"], [["resultado", "String", "Resultado"]])
+        from dvinv.collectors.processes import parse_flow
+        cd = {"properties": {"definition": {"triggers": {"manual": {"type": "Request", "kind": "PowerApp"}}, "actions": {
+            "A": {"type": "Compose", "inputs": "@triggerBody()['Compor_Entrada']"},
+            "B": {"type": "Compose", "inputs": "@triggerBody()?['Atualizar_Id']"}}}}}
+        v1 = parse_flow(json.dumps(cd))["contract"]
+        self.assertEqual((v1["chamada"], v1["origem"]), ("Power Apps (v1)", "inferido"))
+        self.assertEqual([e[0] for e in v1["entrada"]], ["Atualizar_Id", "Compor_Entrada"])
+        dv = self.flow({"type": "OpenApiConnectionWebhook", "inputs": {"host": {"operationId": "SubscribeWebhookTrigger"},
+                        "parameters": {"subscriptionRequest/message": 4, "subscriptionRequest/entityname": "account",
+                                       "subscriptionRequest/filteringattributes": "Name, contoso_tier"}}})
+        self.assertEqual(dv["chamada"], "Dataverse: Create ou Update de account, colunas de filtro: name, contoso_tier")
+        ag = self.flow({"type": "Recurrence", "recurrence": {"frequency": "Hour", "interval": 2}})
+        self.assertEqual((ag["chamada"], ag["entrada"], ag["saida"]), ("Agendado: a cada 2 Hour", [], []))
+
+    def test_argumentos_da_action_classica(self):
+        from dvinv.collectors.processes import xaml_arguments
+        xaml = (
+            '<Activity x:Class="XrmWorkflow"><x:Members>'
+            '<x:Property Name="InputEntities" Type="InArgument(scg:IDictionary(x:String, mxs:Entity))" />'
+            '<x:Property Name="CreatedEntities" Type="InArgument(scg:IDictionary(x:String, mxs:Entity))" />'
+            '<x:Property Name="Documento" Type="InArgument(x:String)"><x:Property.Attributes>'
+            '<mxswa:ArgumentRequiredAttribute Value="True" /><mxswa:ArgumentTargetAttribute Value="False" />'
+            '<mxswa:ArgumentDescriptionAttribute Value="CPF do cliente" /><mxswa:ArgumentDirectionAttribute Value="Input" />'
+            '<mxswa:ArgumentEntityAttribute Value="" /></x:Property.Attributes></x:Property>'
+            '<x:Property Name="Target" Type="InArgument(mxs:EntityReference)"><x:Property.Attributes>'
+            '<mxswa:ArgumentRequiredAttribute Value="True" /><mxswa:ArgumentTargetAttribute Value="True" />'
+            '<mxswa:ArgumentDirectionAttribute Value="Input" /><mxswa:ArgumentEntityAttribute Value="account" />'
+            '</x:Property.Attributes></x:Property>'
+            '<x:Property Name="Limite" Type="InArgument(mxs:Money)"><x:Property.Attributes>'
+            '<mxswa:ArgumentRequiredAttribute Value="False" /><mxswa:ArgumentDirectionAttribute Value="Input" />'
+            '</x:Property.Attributes></x:Property>'
+            '<x:Property Name="Resultado" Type="OutArgument(x:String)"><x:Property.Attributes>'
+            '<mxswa:ArgumentRequiredAttribute Value="True" /><mxswa:ArgumentDirectionAttribute Value="Output" />'
+            '</x:Property.Attributes></x:Property></x:Members></Activity>')
+        ent, sai = xaml_arguments(xaml)
+        self.assertEqual(ent, [["Documento", "String", True, "CPF do cliente"],
+                               ["Target", "EntityReference (account)", True, "registro da ação vinculada"],
+                               ["Limite", "Money", False, ""]])
+        self.assertEqual(sai, [["Resultado", "String", ""]])
+        self.assertEqual(xaml_arguments(None), ([], []))
+
+    def test_secao_na_nota(self):
+        from dvinv.render.obsidian import contract_block
+        self.assertEqual(contract_block(None), [])
+        md = "\n".join(contract_block({"chamada": "Action (POST)", "mensagem": "contoso_Buscar",
+                                       "entrada": [["Documento", "String", True, "CPF|CNPJ"]],
+                                       "saida": [], "respostas": [], "origem": "xaml"}))
+        self.assertIn("## Contrato (entrada e saída)", md)
+        self.assertIn("- Chamada: Action (POST)\n- Mensagem: `contoso_Buscar`", md)
+        self.assertIn("| Documento | String | ✅ | CPF\\|CNPJ |", md)
+        self.assertIn("### Saída\n\n_nenhum_", md)
+        md = "\n".join(contract_block({"chamada": "Power Apps (v1)", "entrada": [], "saida": [["r", "?", ""]],
+                                       "respostas": [["Responder", "PowerApp", "200", 1]], "origem": "inferido"}))
+        self.assertIn("Entrada inferida das referências `triggerBody()`", md)
+        self.assertIn("- Respostas: Responder (PowerApp 200, 1 campo(s))", md)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
