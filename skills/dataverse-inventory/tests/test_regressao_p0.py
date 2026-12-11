@@ -872,6 +872,32 @@ class TestWindows(unittest.TestCase):
         for f in (d / "Dataverse/X/n.md", d / "Dataverse/X/c.csv"):
             self.assertNotIn(b"\r", f.read_bytes(), f)
 
+    def test_nome_da_nota_cabe_em_260_caracteres(self):
+        """Pasta longa no Windows + step com nome longo: o caminho absoluto passava de 259 e o render parava com
+        FileNotFoundError no meio. O nome da nota encurta para caber."""
+        from dvinv.render.obsidian import Vault, WIN_MAX_PATH, TITLE_MAX
+        root_len = len(r"C:\Contoso\Compartilhado\inventario\dataverse-compartilhado\vault") + 1 + 24
+        step = ("Contoso.Plugins.Vendas.Pedido.ValidarLimiteDeCreditoDoClienteAntesDeAprovar: "
+                "Update of contoso_pedidodevenda (Pre-operation, sincrono, filtrado)")
+        self.assertGreater(len(step), TITLE_MAX)
+        v = Vault(Path(tempfile.mkdtemp()), "VendasContosoCompleto", "X")
+        v.limit_paths(root_len)
+        for i in range(3):  # nomes iguais depois de encurtar ganham " (n)" e continuam cabendo
+            v.reserve("step", f"id{i}", "Plugin Steps", step)
+        rels = [v.paths[("step", f"id{i}")] for i in range(3)]
+        self.assertEqual(len(set(rels)), 3)
+        for rel in rels:
+            self.assertLessEqual(root_len + 1 + len(rel) + len(".md"), WIN_MAX_PATH, rel)
+        self.assertTrue(rels[0].startswith("VendasContosoCompleto/Plugin Steps/Contoso.Plugins.Vendas"))
+        # sem limite (Linux/macOS), o nome continua como antes
+        livre = Vault(Path(tempfile.mkdtemp()), "VendasContosoCompleto", "X")
+        livre.reserve("step", "id0", "Plugin Steps", step)
+        self.assertEqual(len(livre.paths[("step", "id0")].rsplit("/", 1)[-1]), TITLE_MAX)
+        # raiz tão longa que o nome perderia sentido: para antes de escrever, explicando o que fazer
+        with self.assertRaises(SystemExit) as ctx:
+            Vault(Path(tempfile.mkdtemp()), "VendasContosoCompleto", "X").limit_paths(200)
+        self.assertIn("subst", str(ctx.exception))
+
 
 class TestLogDeExecucao(unittest.TestCase):
     def test_tee_grava_com_hora_e_repassa(self):

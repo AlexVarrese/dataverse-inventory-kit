@@ -26,6 +26,14 @@ Origem pelo publisher (`scope.origem`, padrão ligado)
 - O escopo do manifest ganhou `origem`, `exclude_publishers` e `microsoft_publishers`: snapshot anterior não serve de
   base para `--completar`.
 
+Windows: caminho acima de 260 caracteres
+- Com o vault numa pasta longa, o render parava no meio com `FileNotFoundError` ao gravar nota de nome longo
+  (plugin step). No Windows o nome da nota agora encurta para o caminho absoluto caber em 259 caracteres (a conta
+  usa a raiz do vault, não o pid: o nome não muda entre execuções); nomes iguais depois de encurtar ganham ` (n)`.
+  Se a raiz for tão longa que o nome ficaria com menos de 40 caracteres, o render para antes de gravar e sugere
+  `vault_root` curto, `subst` ou LongPathsEnabled. A cópia de trabalho passou a `.dvinv-render-<pid>` (sem o
+  run_id), 16 caracteres a menos. Linux e macOS não mudam.
+
 Federação de vaults (`onde-existe`, `federar`)
 - Vários vaults (unidades de negócio, ambientes) lidos juntos, sem nova extração nem credenciais: `--vault`
   repetido, `ROTULO=pasta` ou só a pasta (do ambiente ou a raiz do vault, que entra com cada `Dataverse/<AMB>`).

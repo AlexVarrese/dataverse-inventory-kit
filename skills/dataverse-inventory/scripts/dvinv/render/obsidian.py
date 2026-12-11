@@ -44,7 +44,15 @@ CATEGORY_FOLDER = {
 }
 
 
-def safe(name, maxlen=110):
+TITLE_MAX = 110            # caracteres do nome da nota
+TITLE_MIN = 40             # abaixo disso o nome perde sentido: o render para e pede pasta mais curta
+WIN_MAX_PATH = 259         # MAX_PATH (260) menos o terminador
+NAME_SUFFIX = " (999).md"  # nome repetido ganha " (n)"
+STAGE_PREFIX = ".dvinv-render-"
+STAGE_RESERVE = len(STAGE_PREFIX) + 10  # pid com até 10 dígitos: o tamanho da raiz não varia entre execuções
+
+
+def safe(name, maxlen=TITLE_MAX):
     s = BAD_CHARS.sub("-", str(name or "sem-nome")).strip().strip(".")
     return (s[:maxlen].rstrip() or "sem-nome")
 
@@ -87,10 +95,25 @@ class Vault:
         self.dep_counts = {}   # caminho da nota -> {"dependencias": n, "dependentes": n}
         self.guid_of = {}      # (kind, key) -> GUID do Dataverse (frontmatter `id`)
         self.today = date.today()
+        self.path_room = None  # Windows: caracteres disponíveis para "<pasta>/<subpasta>/<nota>.md" (ver limit_paths)
+
+    def limit_paths(self, abs_root_len, limit=None):
+        """Windows sem LongPathsEnabled não abre arquivo com caminho absoluto acima de 259 caracteres
+        (FileNotFoundError). Encurta o nome da nota para caber, a partir do tamanho da raiz onde o render grava."""
+        self.path_room = (limit or WIN_MAX_PATH) - abs_root_len - 1
+        if self.path_room - len(self.folder) - len("/Processos/Business Process Flows/") - len(NAME_SUFFIX) < TITLE_MIN:
+            raise SystemExit(
+                f"[render] Pasta do vault longa demais para o Windows ({abs_root_len} caracteres até a raiz): as notas "
+                f"não cabem em {limit or WIN_MAX_PATH} caracteres. Use `output.vault_root` curto (ex. C:\\kb), mapeie a "
+                "pasta com `subst K: <pasta>` ou ative LongPathsEnabled.")
 
     # ---------- caminhos e links ----------
     def reserve(self, kind, key, subfolder, title):
-        base = f"{self.folder}/{subfolder}/{safe(title)}" if subfolder else f"{self.folder}/{safe(title)}"
+        prefix = f"{self.folder}/{subfolder}/" if subfolder else f"{self.folder}/"
+        maxlen = TITLE_MAX
+        if self.path_room is not None:  # sobra para " (n)" de nome repetido e ".md"
+            maxlen = max(TITLE_MIN, min(TITLE_MAX, self.path_room - len(prefix) - len(NAME_SUFFIX)))
+        base = prefix + safe(title, maxlen)
         rel, n = base, 2
         while rel.lower() in self.taken:
             rel = f"{base} ({n})"
@@ -162,7 +185,8 @@ def render(cfg, snapshot=None):
     d = snapshot_mod.load(snap)
     print(f"[render] Snapshot validado/carregado em {time.monotonic() - started:.1f}s", flush=True)
     run_id = snapshot_mod.run_id_of(snap, d["manifest"])
-    stage_root = Path(cfg.vault_root) / f".dvinv-render-{run_id}-{os.getpid()}"
+    # nome curto e sem run_id: no Windows cada caractere da cópia de trabalho sai do limite de 260 do caminho
+    stage_root = Path(cfg.vault_root) / f"{STAGE_PREFIX}{os.getpid()}"
     shutil.rmtree(stage_root, ignore_errors=True)
     stage_dir = stage_root / cfg.vault_folder
     final_dir = Path(cfg.vault_dir)
@@ -174,6 +198,8 @@ def render(cfg, snapshot=None):
             shutil.copytree(final_dir, stage_dir)  # preserva edições do analista e notas antigas
             print(f"[render] Cópia concluída em {time.monotonic() - copy_start:.1f}s", flush=True)
         v = Vault(stage_root, cfg.vault_folder, cfg.name)
+        if os.name == "nt":  # mesma conta em toda execução: o nome da nota não muda com o pid
+            v.limit_paths(len(str(Path(cfg.vault_root).resolve())) + 1 + STAGE_RESERVE)
         v.snapshot, v.run_id = snap, run_id
         if getattr(cfg, "config_path", None):
             v.config_rel = os.path.relpath(cfg.config_path, Path(cfg.vault_root).resolve()).replace(os.sep, "/")

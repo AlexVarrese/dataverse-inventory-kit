@@ -118,6 +118,8 @@ aparece como "data de modificação". Primeira extração: a nota diz que não h
 - O resto é regenerado. O render escreve numa cópia de trabalho (`<vault_root>/.dvinv-render-*`) e
   troca a pasta `<vault_folder>` só no fim, depois da varredura de segredos; se falhar, o vault anterior
   fica intacto. Edições feitas no vault *durante* o render se perdem (a cópia é tirada no início).
+- Windows: o nome da nota encurta para o caminho absoluto (com a cópia de trabalho) caber em 259 caracteres;
+  nome encurtado igual a outro ganha ` (n)`. Raiz longa demais: o render para e pede `vault_root` curto.
 - Notas de componentes que não aparecem na extração atual: **removidas** se não têm nada abaixo do marcador
   manual; **mantidas** e listadas em `Notas fora do inventário atual.md` se têm curadoria. Notas sem o
   marcador do dvinv (escritas pelo time) nunca são tocadas.
