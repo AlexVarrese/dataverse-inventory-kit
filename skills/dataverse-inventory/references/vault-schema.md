@@ -132,8 +132,8 @@ aparece como "data de modificação". Primeira extração: a nota diz que não h
   da pasta dela; com etapa falha, parcial ou fora do `--only`, as notas ficam como estavam.
 - Snapshot de outro ambiente (URL diferente) é recusado antes de gravar. Edição no vault durante o render impede a
   publicação (rode de novo); a trava vale para o ambiente e para o destino do vault.
-- Nome de nota que passou a ser de outro componente e tem link manual antigo: a nota nova avisa ("Nome
-  reaproveitado") e guarda `nome_anterior` até o analista apagar.
+- Nome de nota que passou a ser de outro componente (inclusive um redirecionamento, cuja identidade é o `para`) e
+  tem link manual antigo: a nota nova avisa ("Nome reaproveitado") e guarda `nome_anterior` até o analista apagar.
 - Links reconhecidos (para redirecionamento e aviso): `[[caminho/nota]]`, `[[nota]]`, `[[nota#seção]]`,
   `[[nota|texto]]`, `![[nota]]`, `[[./nota]]`/`[[../pasta/nota]]` e `[texto](caminho/nota.md)`, `(../pasta/nota.md)`,
   `(<caminho com espaço.md>)`, `%20` — relativos a partir da nota que tem o link. Só contam links escritos por pessoas:

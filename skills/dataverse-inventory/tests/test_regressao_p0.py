@@ -2049,6 +2049,46 @@ class TestCuradoriaSegueAChave(unittest.TestCase):
         self.assertFalse((pasta / "F1.md").exists())
         self.assertEqual(v.orphans_kept, ["Processos/F2.md"], "status mudado pelo analista é curadoria")
 
+    def test_redirecionamento_ocupado_por_outro_componente_avisa(self):
+        """Revisão do PR #8: A.md era um redirecionamento para o componente 1 (agora em B) e um terceiro componente
+        ocupou A sem aviso — o link antigo abria o componente errado e o conferir não sinalizava."""
+        from dvinv import conferir
+        v, pasta = self.notas([("A", "process:1", "s1", "ANOTACAO-DO-1")])
+        (pasta.parent / "Time.md").write_text("Decidido em [[A]].\n", encoding="utf-8")
+        self.run_vault(v.root, [("1", "B")])  # A vira redirecionamento para o 1
+        self.assertIn("para: process:1", (pasta / "A.md").read_text(encoding="utf-8"))
+        fora = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, fora, ignore_errors=True)
+        antes = fora / "Dataverse" / "X"  # a cópia "antes" fica fora da raiz do vault
+        shutil.copytree(pasta.parent, antes)
+        v = self.run_vault(v.root, [("1", "B"), ("3", "A")])  # o 3 ocupa A
+        a = (pasta / "A.md").read_text(encoding="utf-8")
+        self.assertIn("chave: process:3", a)
+        self.assertIn("nome_anterior: process:1", a)
+        self.assertIn("> [!warning] Nome reaproveitado", a)
+        self.assertIn("hoje em [[Dataverse/X/Processos/B|B]]", a)
+        self.assertEqual(v.reuse_flagged, ["Dataverse/X/Processos/A"])
+        self.assertIn("ANOTACAO-DO-1", (pasta / "B.md").read_text(encoding="utf-8"))
+        rep = conferir.compare(antes, pasta.parent)
+        self.assertEqual(rep["links_trocaram"], [], "sinalizado: o conferir aceita")
+        # sem o aviso, o conferir aponta a troca silenciosa
+        (pasta / "A.md").write_text(a.replace("nome_anterior: process:1\n", ""), encoding="utf-8")
+        rep = conferir.compare(antes, pasta.parent)
+        self.assertEqual(rep["links_trocaram"], [("a", ["process:1"], ["process:3"])])
+        self.assertIn("passaram a abrir outro componente sem aviso", "; ".join(conferir.problems(rep)))
+
+    def test_componente_volta_ao_nome_do_proprio_redirecionamento(self):
+        v, pasta = self.notas([("A", "process:1", "s1", "ANOTACAO-DO-1")])
+        (pasta.parent / "Time.md").write_text("[[A]]\n", encoding="utf-8")
+        self.run_vault(v.root, [("1", "B")])
+        v = self.run_vault(v.root, [("1", "A")])  # voltou ao nome antigo
+        a = (pasta / "A.md").read_text(encoding="utf-8")
+        self.assertIn("chave: process:1", a)
+        self.assertIn("ANOTACAO-DO-1", a)
+        self.assertNotIn("Nome reaproveitado", a)
+        self.assertNotIn("tipo: redirecionamento", a)
+        self.assertFalse((pasta / "B.md").exists() and "tipo: redirecionamento" not in (pasta / "B.md").read_text(encoding="utf-8"))
+
     def test_nomes_trocados_entre_dois_componentes(self):
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
