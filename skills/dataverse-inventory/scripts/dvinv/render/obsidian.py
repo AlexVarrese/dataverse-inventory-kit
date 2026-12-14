@@ -90,12 +90,21 @@ def contract_block(c):
         # versão anterior do kit gravava a quantidade de campos no lugar da lista
         qtd = lambda f: f if isinstance(f, int) else len(f or [])  # noqa: E731
         b += ["- Respostas: " + "; ".join(f"{n} ({k}{' ' + s if s else ''}, {qtd(f)} campo(s))" for n, k, s, f in resp)]
-        if c.get("sucesso"):
-            b += [f"- Saída acima: resposta(s) de sucesso {', '.join(c['sucesso'])}"]
-        outras = [[n, s, *x] for n, k, s, f in resp if n not in (c.get("sucesso") or []) and isinstance(f, list)
-                  for x in (f or [["—", "—", ""]])]
-        if outras:
-            b += ["", "### Outras respostas (erro)", "", mdtable(["Resposta", "Status", "Nome", "Tipo", "Descrição"], outras)]
+        suc, din = c.get("sucesso") or [], c.get("dinamicas") or []
+        if suc:
+            b += [f"- Saída acima: resposta(s) 2xx {', '.join(suc)}"]
+        elif din:
+            b += ["- Saída acima: nenhuma resposta com status 2xx fixo; veja as de status dinâmico"]
+
+        def tab(nomes):
+            return [[n, s, *x] for n, k, s, f in resp if n in nomes and isinstance(f, list) for x in (f or [["—", "—", ""]])]
+        dinamicas = tab(din)
+        if dinamicas:  # status por expressão: pode ser sucesso ou erro, só se sabe ao rodar
+            b += ["", "### Respostas com status dinâmico", "",
+                  mdtable(["Resposta", "Status", "Nome", "Tipo", "Descrição"], dinamicas)]
+        erros = tab({r[0] for r in resp} - set(suc) - set(din))
+        if erros:
+            b += ["", "### Outras respostas (erro)", "", mdtable(["Resposta", "Status", "Nome", "Tipo", "Descrição"], erros)]
         b += [""]
     return b
 
@@ -201,28 +210,28 @@ class Vault:
         manual = f"{MANUAL}\n\n## Notas do analista\n\n"
         node = getattr(self, "node_of", {}).get(rel)
         key = f"{node[0]}:{node[1]}" if node else None
-        src, moved = None, None
+        cur = other = None
         if path.exists():
             old_props, old_body = split_frontmatter(path.read_text(encoding="utf-8"))
-            # o mesmo caminho pode ter sido de outro componente (nomes trocados): não herda a curadoria dele, e a
-            # guarda para quando aquele componente for escrito no caminho novo
             old_key = str(old_props.get("chave") or key)
             if key is None or old_key == key:
-                src = (old_props, old_body)
+                cur = (old_props, old_body)
             else:
-                self.stash = getattr(self, "stash", {})
-                self.stash.setdefault(old_key, (old_props, old_body))
+                # o caminho era de outro componente (saiu do inventário ou mudou de nome): a nota dele vai para um
+                # nome livre em vez de ser sobrescrita — se o componente ainda existir, a curadoria segue para a
+                # nota nova dele; se não, a nota fica como órfã (com curadoria) ou é removida (sem)
+                self._park(path, rel, old_key)
         prev = getattr(self, "prev_by_key", {}).get(key) if key else None
-        if src is None and key in getattr(self, "stash", {}):
-            src = self.stash.pop(key)
-            self.migrated = getattr(self, "migrated", [])
-            self.migrated.append((prev, rel))
-        if src is None and prev and prev != rel:
+        if prev and prev.lower() != rel.lower():
             cand = self.root / (prev + ".md")
             if cand.exists():
-                old_props, old_body = split_frontmatter(cand.read_text(encoding="utf-8"))
-                if str(old_props.get("chave")) == key:  # ainda é a nota antiga deste componente
-                    src, moved = (old_props, old_body), cand
+                c_props, c_body = split_frontmatter(cand.read_text(encoding="utf-8"))
+                if str(c_props.get("chave")) == key:  # ainda é a nota antiga deste componente
+                    other = (c_props, c_body, cand)
+        src, moved = cur, None
+        # vault com duplicata (versão anterior do kit): a nota com curadoria vale mais que a cópia vazia
+        if other and (cur is None or (not _curated(*cur) and _curated(*other[:2]))):
+            src, moved = other[:2], other[2]
         if src:
             old_props, old_body = src
             for k in PRESERVE_PROPS:
@@ -246,10 +255,21 @@ class Vault:
         # a nota antiga do componente sai: a curadoria veio para a nova (senão ficariam duas notas, e os links
         # apontariam para a nova, sem status nem anotação). Se o caminho antigo é de outro componente nesta
         # extração, a escrita dele sobrescreve.
-        if moved is not None and prev.lower() not in self.taken:
-            moved.unlink(missing_ok=True)
+        if moved is not None and moved.exists():
+            moved.unlink()
             self.migrated = getattr(self, "migrated", [])
             self.migrated.append((prev, rel))
+
+    def _park(self, path, rel, old_key):
+        """Tira do caminho a nota de outro componente antes de sobrescrever: renomeia para `<nome> (n)` livre
+        (fora das reservas desta extração) e aponta a chave dela para lá."""
+        n = 2
+        while f"{rel} ({n})".lower() in self.taken or (self.root / f"{rel} ({n}).md").exists():
+            n += 1
+        dest = self.root / f"{rel} ({n}).md"
+        os.replace(path, dest)
+        self.prev_by_key = getattr(self, "prev_by_key", {})
+        self.prev_by_key[old_key] = f"{rel} ({n})"
 
     def tags(self, kind):
         return ["dataverse", f"dataverse/{kind}", f"ambiente/{safe(self.env).lower().replace(' ', '-')}"]
@@ -945,14 +965,22 @@ def publish_together(stage_dir, final_dir, derived):
         for src, dst in ((stage_dir, final_dir), (derived.dir, d_final)):
             _rename_retry(src, dst)
             placed.append((dst, src))
-    except BaseException:
+    except BaseException as err:
         for dst, src in reversed(placed):  # o novo volta para a cópia de trabalho (descartada depois)
             try:
                 _rename_retry(dst, src)
             except BaseException:  # noqa: BLE001 — sem volta: sai do caminho para o anterior voltar
                 shutil.rmtree(dst, ignore_errors=True)
-        for bak, cur in reversed(backups):
-            _rename_retry(bak, cur)
+        # cada backup volta por conta própria: um que não volta (destino preso) não impede os outros
+        presos = []
+        for bak, cur in backups:  # vault primeiro
+            try:
+                _rename_retry(bak, cur)
+            except BaseException as e:  # noqa: BLE001
+                presos.append(f"{cur} (anterior em {bak}: {e})")
+        if presos:
+            raise SystemExit("[dvinv] a publicação falhou e não foi possível devolver tudo; renomeie à mão: "
+                             + "; ".join(presos)) from err
         raise
     for bak, _ in backups:
         shutil.rmtree(bak, ignore_errors=True)
@@ -988,12 +1016,21 @@ def _has_curation_file(p):
         return False
 
 
+def _curated(props, body):
+    """Curadoria = algo do analista abaixo do marcador ou uma property preservada (status, responsável…)."""
+    props = props if isinstance(props, dict) else {}
+    if any(props.get(k) not in (None, "", []) for k in PRESERVE_PROPS):
+        return True
+    if MANUAL not in body:
+        return False
+    return bool(body.split(MANUAL, 1)[1].replace("## Notas do analista", "").strip())
+
+
 def _has_curation(text):
-    """Algo escrito pelo analista abaixo do marcador (além do cabeçalho padrão)?"""
+    """Algo escrito pelo analista (abaixo do marcador ou em property preservada)?"""
     if MANUAL not in text:
         return True  # sem marcador: não é nota gerada pelo dvinv — nunca apagar
-    tail = text.split(MANUAL, 1)[1].replace("## Notas do analista", "")
-    return bool(tail.strip())
+    return _curated(*split_frontmatter(text))
 
 
 def prune_orphans(v):

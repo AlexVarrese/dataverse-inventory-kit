@@ -201,10 +201,12 @@ def schema_fields(schema, out=False):
     return rows
 
 
-def _sucesso(status):
-    """Resposta de sucesso: 2xx, sem status ou status por expressão (não dá para saber antes de rodar)."""
+def status_kind(status):
+    """→ "sucesso" (2xx), "erro" (outro número) ou "dinamico" (expressão ou ausente: só se sabe ao rodar)."""
     s = str(status if status is not None else "").strip()
-    return not s.isdigit() or s.startswith("2")
+    if not s.isdigit():
+        return "dinamico"
+    return "sucesso" if s.startswith("2") else "erro"
 
 
 def flow_contract(definition, trig_name, trig, clientdata):
@@ -212,7 +214,7 @@ def flow_contract(definition, trig_name, trig, clientdata):
     trig = trig or {}
     kind = (trig.get("kind") or "").lower()
     inputs = trig.get("inputs") if isinstance(trig.get("inputs"), dict) else {}
-    c = {"chamada": None, "entrada": [], "saida": [], "sucesso": [], "respostas": [], "origem": None}
+    c = {"chamada": None, "entrada": [], "saida": [], "sucesso": [], "dinamicas": [], "respostas": [], "origem": None}
     t = (trig.get("type") or "").lower()
     if t == "request":
         if kind == "powerapp":  # Power Apps (v1): os parâmetros são criados por "Perguntar no Power Apps"
@@ -262,11 +264,14 @@ def flow_contract(definition, trig_name, trig, clientdata):
                 walk((case or {}).get("actions") if isinstance(case, dict) else None)
             walk((a.get("default") or {}).get("actions"))
     walk((definition or {}).get("actions"))
-    # saída = respostas de sucesso; erro (4xx/5xx) fica separado em `respostas`. Campo com tipos diferentes entre
-    # respostas de sucesso (ramos do flow) mostra os dois.
+    # saída = respostas 2xx confirmadas; erro (4xx/5xx) e status por expressão (pode ser 200 ou 500) ficam
+    # separados em `respostas`. Campo com tipos diferentes entre respostas 2xx (ramos do flow) mostra os dois.
     por_nome = {}
     for nome, _, st, fields in c["respostas"]:
-        if not _sucesso(st):
+        kind = status_kind(st)
+        if kind == "dinamico":
+            c["dinamicas"].append(nome)
+        if kind != "sucesso":
             continue
         c["sucesso"].append(nome)
         for n, t, d in fields:
