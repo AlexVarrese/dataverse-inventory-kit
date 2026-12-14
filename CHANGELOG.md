@@ -26,6 +26,28 @@ Origem pelo publisher (`scope.origem`, padrão ligado)
 - O escopo do manifest ganhou `origem`, `exclude_publishers` e `microsoft_publishers`: snapshot anterior não serve de
   base para `--completar`.
 
+Contrato de entrada e saída dos processos
+- Nota de cloud flow e de Action clássica ganha `## Contrato (entrada e saída)`: como o processo é chamado (HTTP com
+  método e caminho, Power Apps V2/v1, manual/child flow, Copilot Studio, evento Dataverse com colunas de filtro,
+  agendamento, conector), a **entrada** (nome, tipo, obrigatório, descrição) e a **saída** (campos das ações
+  `Response`, também dentro de condição, switch e loop, com o status de cada resposta). Fonte: o esquema do gatilho e
+  da resposta no `clientdata`; na Action clássica, os argumentos `x:Members` do XAML (`InputEntities` e
+  `CreatedEntities` ficam de fora; `Target` aparece como registro da ação vinculada) e o nome da mensagem, que é o
+  que vai na URL da Web API. Gatilho Power Apps v1 não tem
+  esquema: a entrada é inferida de `triggerBody()['…']` e a nota diz isso.
+- Só nomes, tipos e obrigatoriedade: valor de exemplo e expressão do corpo nunca são gravados. Sem chamada nova à
+  API (usa o `clientdata`/`xaml` que o coletor já lia); campo novo `contract` em `processes.json`, fora da
+  comparação de mudanças com snapshot de versão anterior do kit. Para ganhar o contrato num vault existente sem
+  refazer tudo: `dvinv.py all --config <yaml> --only processes --completar ultimo`.
+
+Windows: caminho acima de 260 caracteres
+- Com o vault numa pasta longa, o render parava no meio com `FileNotFoundError` ao gravar nota de nome longo
+  (plugin step). No Windows o nome da nota agora encurta para o caminho absoluto caber em 259 caracteres (a conta
+  usa a raiz do vault, não o pid: o nome não muda entre execuções); nomes iguais depois de encurtar ganham ` (n)`.
+  Se a raiz for tão longa que o nome ficaria com menos de 40 caracteres, o render para antes de gravar e sugere
+  `vault_root` curto, `subst` ou LongPathsEnabled. A cópia de trabalho passou a `.dvinv-render-<pid>` (sem o
+  run_id), 16 caracteres a menos. Linux e macOS não mudam.
+
 Federação de vaults (`onde-existe`, `federar`)
 - Vários vaults (unidades de negócio, ambientes) lidos juntos, sem nova extração nem credenciais: `--vault`
   repetido, `ROTULO=pasta` ou só a pasta (do ambiente ou a raiz do vault, que entra com cada `Dataverse/<AMB>`).
