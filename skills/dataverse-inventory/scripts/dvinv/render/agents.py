@@ -174,6 +174,8 @@ GITIGNORE = """# estado local do Obsidian (cada pessoa tem o seu)
 # cópias de trabalho do render (removidas no fim; sobram só se o processo for interrompido)
 .dvinv-render-*/
 .*.dvinv-old-*/
+# trava do render no destino do vault (removida no fim)
+.*.dvinv.lock
 # nunca versionar credenciais
 .env
 .env.*"""

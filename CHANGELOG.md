@@ -26,6 +26,28 @@ Origem pelo publisher (`scope.origem`, padrão ligado)
 - O escopo do manifest ganhou `origem`, `exclude_publishers` e `microsoft_publishers`: snapshot anterior não serve de
   base para `--completar`.
 
+Revisão consolidada (antes do piloto)
+- **Sem cobertura, sem remoção.** Etapa que falhou, foi parcial, não rodou ou não trouxe dados — ou que depende de
+  uma assim (`DEPENDS`) — não remove nem move para órfãs as notas da pasta dela: hash íntegro prova que os arquivos
+  estão inteiros, não que a coleta cobriu o inventário. As notas ficam como estavam e o render diz quantas e por
+  quê. Achado segue as etapas da família dele.
+- **Snapshot de outro ambiente é recusado** no render, antes de gravar (URL do manifesto × `environment.url`).
+- **Edição durante o render.** O render guarda tamanho e data de cada arquivo do vault antes da cópia de trabalho e
+  não publica se algo mudou até a troca (a edição seria perdida); pede para rodar de novo. A trava passa a valer
+  também pelo destino real do vault (`.<pasta>.dvinv.lock` ao lado dele): duas configurações com `raw_dir`
+  diferente e o mesmo vault se travam.
+- **Redirecionamento pela chave.** O destino é refeito a cada render pelo componente (`para: <chave>`, seções em
+  `secoes`): A → B → C leva a C; componente fora do inventário aponta para a nota órfã com a anotação.
+- **Links relativos.** `../Processos/A.md`, `./A`, `[[../x/A]]` e `<…>` são resolvidos a partir da nota que tem o
+  link. Formatos reconhecidos em `references/vault-schema.md`.
+- **Nome reaproveitado avisa.** Quando outro componente ocupa o nome de uma nota que tem link manual antigo, a nota
+  nova ganha o aviso "Nome reaproveitado" (com onde está o componente antigo) e a property `nome_anterior`, que o
+  analista apaga ao revisar os links.
+- **Correção de regressão:** `status: aberto`, gravado pelo próprio dvinv em todo achado, contava como curadoria e
+  guardava todo achado resolvido como órfão.
+- **`dvinv conferir`** compara o vault antes e depois de uma publicação: chaves, curadoria (properties e texto), links
+  manuais que quebraram e derivados. Código 1 se algo se perdeu.
+
 Correções da revisão do PR #6
 - **Link manual para nota que saiu.** Quando a curadoria de uma nota vai para outra (nome mudou, duplicata juntada), o
   caminho antigo ganha uma nota de redirecionamento (`tipo: redirecionamento`, `para: <chave>`) com link para a nota

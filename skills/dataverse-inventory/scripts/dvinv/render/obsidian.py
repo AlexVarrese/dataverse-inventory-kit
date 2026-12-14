@@ -32,7 +32,12 @@ from .. import residuos, resumo
 from . import agents, bases, campos, canvas, catalog, maps, navigation, structure
 
 MANUAL = "%% dvinv:manual — o conteúdo abaixo desta linha é preservado nas próximas extrações %%"
-PRESERVE_PROPS = {"status", "responsavel", "decisao", "prazo", "revisado", "tags_extra"}
+CURATION_PROPS = {"status", "responsavel", "decisao", "prazo", "revisado", "tags_extra"}
+# nome_anterior: aviso de nome reaproveitado (o analista apaga quando revisar os links); preservado, mas não é
+# curadoria — sozinho não segura nota órfã
+PRESERVE_PROPS = CURATION_PROPS | {"nome_anterior"}
+# valor que o próprio dvinv grava (nota de achado nasce `status: aberto`): não é curadoria
+GENERATED_DEFAULTS = {"status": "aberto"}
 BAD_CHARS = re.compile(r'[\\/:*?"<>|#^\[\]]+')
 
 CODE_IN_NOTE_MAX = 150_000  # código acima disso (ou de biblioteca de terceiros) fica só no snapshot
@@ -295,6 +300,8 @@ class Vault:
             ident["chave"] = f"{node[0]}:{node[1]}"
             if self.guid_of.get(node):
                 ident["id"] = self.guid_of[node]
+        if props.get("nome_anterior") and props["nome_anterior"] != ident.get("chave"):
+            body = with_reuse_notice(body, props["nome_anterior"], self.rel_of_key(props["nome_anterior"]))
         props = {"ambiente": self.env, **ident, **props, **self.dep_counts.get(rel, {})}
         fm = yaml.safe_dump(props, allow_unicode=True, sort_keys=False, width=1000).strip()
         path.write_text(f"---\n{fm}\n---\n{body.rstrip()}\n\n{manual.rstrip()}\n", encoding="utf-8", newline="\n")
@@ -315,18 +322,17 @@ class Vault:
                 if m_rel.lower() in getattr(self, "originals", set()) and m_rel.lower() not in self.taken:
                     self._redirect(m, m_rel, rel, key, bodies.get(m, ""))
 
+    def rel_of_key(self, key):
+        """Caminho atual (sem .md) da nota do componente `kind:chave` nesta extração, ou None."""
+        if getattr(self, "_rel_by_key", None) is None or len(self._rel_by_key) != len(getattr(self, "node_of", {})):
+            self._rel_by_key = {f"{k}:{kk}": r for r, (k, kk) in getattr(self, "node_of", {}).items()}
+        return self._rel_by_key.get(key)
+
     def _redirect(self, path, old_rel, new_rel, key, old_body):
         tail = old_body.split(MANUAL, 1)[1] if MANUAL in old_body else ""
         heads = [h.strip() for h in re.findall(r"^#{1,6}\s+(.+?)\s*#*\s*$", tail, re.M)
                  if h.strip() != "Notas do analista"]
-        new_name = new_rel.rsplit("/", 1)[-1]
-        b = [f"# {old_rel.rsplit('/', 1)[-1]}", "",
-             f"> [!info] Esta nota mudou para [[{new_rel}|{new_name}]] (mesmo componente, `{key}`). Status e anotações "
-             "foram junto. Este redirecionamento sai sozinho quando nenhuma nota apontar mais para ele.", ""]
-        if heads:
-            b += ["Seções do analista que estavam aqui:", ""] + [f"- [[{new_rel}#{h}|{h}]]" for h in heads]
-        fm = yaml.safe_dump({"tipo": REDIRECT, "para": key}, allow_unicode=True, sort_keys=False).strip()
-        path.write_text(f"---\n{fm}\n---\n" + "\n".join(b) + "\n", encoding="utf-8", newline="\n")
+        path.write_text(redirect_text(old_rel.rsplit("/", 1)[-1], key, heads, new_rel), encoding="utf-8", newline="\n")
         self.redirects = getattr(self, "redirects", [])
         self.redirects.append(path)
 
@@ -346,6 +352,8 @@ class Vault:
                 break
             n += 1
         os.replace(path, self.root / f"{dest_rel}.md")
+        self.reused = getattr(self, "reused", {})
+        self.reused[rel.lower()] = (rel, old_key)  # link antigo para `rel` abriria outro componente: avisar
         self.prev_by_key = getattr(self, "prev_by_key", {})
         rels = [r for r in self.prev_by_key.get(old_key, []) if r.lower() != rel.lower()]
         self.prev_by_key[old_key] = sorted(rels + [dest_rel])
@@ -369,6 +377,11 @@ def render(cfg, snapshot=None):
     d = snapshot_mod.load(snap)
     print(f"[render] Snapshot validado/carregado em {time.monotonic() - started:.1f}s", flush=True)
     run_id = snapshot_mod.run_id_of(snap, d["manifest"])
+    man_url = (d["manifest"].get("url") or "").rstrip("/").lower()
+    if man_url and getattr(cfg, "url", None) and man_url != cfg.url.rstrip("/").lower():
+        # antes de qualquer escrita: notas de um ambiente com o rótulo de outro
+        raise SystemExit(f"[render] o snapshot {snap.name} é de outro ambiente ({d['manifest'].get('url')}), não de "
+                         f"{cfg.url} ({cfg.name}). Nada foi gravado. Confira o --config ou o --snapshot.")
     # nome curto e sem run_id: no Windows cada caractere da cópia de trabalho sai do limite de 260 do caminho
     stage_root = Path(cfg.vault_root) / f"{STAGE_PREFIX}{os.getpid()}"
     shutil.rmtree(stage_root, ignore_errors=True)
@@ -376,13 +389,16 @@ def render(cfg, snapshot=None):
     final_dir = Path(cfg.vault_dir)
     derived = snapshot_mod.DerivedStaging(cfg.derived_dir, run_id)
     try:
+        before = None
         if final_dir.exists():
             copy_start = time.monotonic()
             print("[render] Copiando vault anterior para staging...", flush=True)
+            before = _fingerprint(final_dir)  # para recusar a publicação se alguém editar o vault durante o render
             shutil.copytree(final_dir, stage_dir)  # preserva edições do analista e notas antigas
             print(f"[render] Cópia concluída em {time.monotonic() - copy_start:.1f}s", flush=True)
         v = Vault(stage_root, cfg.vault_folder, cfg.name)
         v.index_existing()  # curadoria segue a chave do componente quando o nome da nota muda
+        v.collector_status = {n: (st or {}).get("status") for n, st in (d["manifest"].get("collectors") or {}).items()}
         v.link_scan_root = Path(cfg.vault_root)  # notas do time e de outros ambientes também podem apontar para cá
         if os.name == "nt":  # mesma conta em toda execução: o nome da nota não muda com o pid
             v.limit_paths(u16(Path(cfg.vault_root).resolve()) + 1 + STAGE_RESERVE)
@@ -392,6 +408,11 @@ def render(cfg, snapshot=None):
         print("[render] Calculando grafo, achados e notas...", flush=True)
         fnd, deps_json = _render_into(v, d)
         print(f"[render] Notas geradas: {len(v.written)} em {time.monotonic() - started:.1f}s", flush=True)
+        if getattr(v, "prune_skipped", None):
+            falt = sorted(n for n, st_ in v.collector_status.items() if st_ != "ok")
+            print(f"[render] {len(v.prune_skipped)} nota(s) sem componente nesta extração foram mantidas como estavam: "
+                  f"etapa(s) sem cobertura completa ({', '.join(falt)}). Rode a extração completa para atualizá-las.",
+                  flush=True)
         if getattr(v, "migrated", None):
             print(f"[render] {len(v.migrated)} nota(s) mudaram de nome; status e anotações foram junto"
                   + (f"; {len(v.redirects_kept)} redirecionamento(s) mantido(s) para links manuais"
@@ -417,6 +438,12 @@ def render(cfg, snapshot=None):
         derived.paths = [p for p in derived.paths if Path(p).exists()]
         secrets.assert_clean(list(v.written) + [p for p in derived.paths if p not in derived.verified], f"render {run_id}")
         print(f"[render] Segurança verificada em {time.monotonic() - started:.1f}s; publicando vault...", flush=True)
+        # edição feita no vault depois da cópia (Obsidian, editor, sincronização) se perderia na troca: recusa
+        mudou = _fingerprint_diff(before, _fingerprint(final_dir) if final_dir.exists() else {}) if before is not None else []
+        if mudou:
+            raise SystemExit(f"[render] o vault mudou durante o render ({len(mudou)} arquivo(s), ex. {mudou[0]}): nada "
+                             "foi publicado, para não perder a edição. Feche editores e sincronização na pasta e rode "
+                             "o render de novo.")
         # publicação: troca a pasta do vault inteira (rename) e os derivados do run, juntos
         v.derived_dir = publish_together(stage_dir, final_dir, derived)
         # AGENTS.md (bloco) + CLAUDE.md na raiz do vault; em modo repositório, README/.gitignore/.gitattributes
@@ -1026,6 +1053,25 @@ GIT_FILE_WARN = 50_000_000
 WIN_REL_PATH_WARN = 190
 
 
+def _fingerprint(root):
+    """{caminho relativo: (tamanho, mtime_ns)} dos arquivos do vault, sem pastas ocultas (estado local do Obsidian)."""
+    out = {}
+    for p in Path(root).rglob("*"):
+        rel = p.relative_to(root)
+        if any(x.startswith(".") for x in rel.parts) or not p.is_file():
+            continue
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        out[rel.as_posix()] = (st.st_size, st.st_mtime_ns)
+    return out
+
+
+def _fingerprint_diff(a, b):
+    return sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
+
+
 def publish_together(stage_dir, final_dir, derived):
     """Publica o vault e os derivados do run como uma coisa só: os dois novos ou os dois anteriores.
 
@@ -1087,16 +1133,78 @@ GENERATED_FILES = {"Componentes.csv", "Dependências.csv", "Dependências ausent
                    "Matriz de Dependências.xlsx"}  # a planilha saiu na 0.6: some do vault no próximo render
 ORPHANS_NOTE = "Notas fora do inventário atual"
 REDIRECT = "redirecionamento"
+# Pasta de nota de componente → etapas cuja cobertura completa (status "ok") prova que o componente sumiu do
+# ambiente. Etapa que falhou, foi parcial, não rodou ou não trouxe dados não remove nem move para órfãs as notas da
+# pasta dela: hash íntegro prova que os arquivos estão inteiros, não que a coleta cobriu o inventário.
+FOLDER_COLLECTORS = {"Tabelas": ("tables",), "Plugins": ("plugins",), "Plugin Steps": ("plugins",),
+                     "Processos": ("processes",), "Web Resources": ("webresources",), "Custom APIs": ("customapis",),
+                     "Apps": ("apps",), "Soluções": ("solutions",), "Papéis": ("security",),
+                     "Business Units": ("security",), "Equipes": ("security",), "Usuários": ("users",),
+                     "Componentes PCF": ("pcf",), "Site Maps": ("sitemaps",), "SLAs": ("slas",),
+                     "Comandos": ("commands",)}
+
+
+def _covered(v, rel):
+    """A pasta da nota tem cobertura completa nesta extração? (sem manifesto — uso direto do Vault —: sim)"""
+    st = getattr(v, "collector_status", None)
+    if st is None:
+        return True
+    top, _, rest = rel.partition("/")
+    if top == "Achados":  # achado some quando a etapa de que ele depende falha: só a família dele decide
+        fid = Path(rest or top).stem.split(" ", 1)[0]
+        cols = changes_mod.FINDING_SOURCES_BY_ID.get(fid) or changes_mod.FINDING_SOURCES.get(fid.split("-")[0])
+    else:
+        cols = FOLDER_COLLECTORS.get(top)
+    cols = set(cols or st)  # pasta sem dono conhecido: só com todas as etapas completas
+    from ..collectors import DEPENDS  # quem usa o dado de uma etapa incompleta também fica incompleto
+    grew = True
+    while grew:
+        extra = {d for c in cols for d in DEPENDS.get(c, ())} - cols
+        cols |= extra
+        grew = bool(extra)
+    return all(st.get(c) == "ok" for c in cols)
 WIKILINK_RE = re.compile(r"\[\[([^\]|#\\]+)")
 MDLINK_RE = re.compile(r"\]\(<?([^)>#]+?)\.md(?:#[^)>]*)?>?\)")
+
+
+def redirect_text(old_name, key, heads, target_rel, orphan_rel=None):
+    """Nota de redirecionamento. O destino é resolvido pela chave do componente a cada render (A → B → C leva a C)."""
+    if target_rel:
+        dest = (f"> [!info] Esta nota mudou para [[{target_rel}|{target_rel.rsplit('/', 1)[-1]}]] (mesmo componente, "
+                f"`{key}`). Status e anotações foram junto.")
+    else:
+        where = (f" A nota com a anotação dele está em [[{orphan_rel}|{orphan_rel.rsplit('/', 1)[-1]}]]."
+                 if orphan_rel else "")
+        dest = f"> [!warning] O componente `{key}` desta nota não está mais no inventário.{where}"
+    b = [f"# {old_name}", "", dest + " Este redirecionamento sai sozinho quando nenhuma nota apontar mais para ele.", ""]
+    if heads and target_rel:
+        b += ["Seções do analista que estavam aqui:", ""] + [f"- [[{target_rel}#{h}|{h}]]" for h in heads]
+    fm = yaml.safe_dump({"tipo": REDIRECT, "para": key, "secoes": list(heads)}, allow_unicode=True,
+                        sort_keys=False).strip()
+    return f"---\n{fm}\n---\n" + "\n".join(b) + "\n"
+
+
+REUSE_MARK = "> [!warning] Nome reaproveitado"
+
+
+def with_reuse_notice(body, old_key, old_rel):
+    """Aviso no topo da nota cujo nome era de outro componente e tem link manual antigo apontando para cá."""
+    if REUSE_MARK in body:
+        return body
+    now = f", hoje em [[{old_rel}|{old_rel.rsplit('/', 1)[-1]}]]" if old_rel else ", que não está mais no inventário"
+    aviso = (f"{REUSE_MARK}\n> Até uma extração anterior, este nome de nota era de outro componente (`{old_key}`){now}. "
+             "Links antigos para cá podem se referir a ele. Revise-os e apague a property `nome_anterior` desta nota.")
+    head, sep, rest = body.partition("\n")
+    return f"{head}\n\n{aviso}\n{sep}{rest}" if sep else f"{body}\n\n{aviso}\n"
 
 
 def _link_targets(roots, skip):
     """Destinos de link escritos por pessoas: notas do time inteiras e, nas notas do dvinv, só o que está abaixo do
     marcador manual (o resto é regenerado e já aponta para os caminhos novos)."""
+    import posixpath
     from urllib.parse import unquote
     out = set()
-    for root, excl in roots:
+    for root, excl, vroot in roots:
         if not root.exists():
             continue
         for p in root.rglob("*.md"):
@@ -1109,9 +1217,22 @@ def _link_targets(roots, skip):
                 continue
             if MANUAL in text:
                 text = text.split(MANUAL, 1)[1]
-            for t in WIKILINK_RE.findall(text) + [unquote(x) for x in MDLINK_RE.findall(text)]:
-                t = t.strip().replace("\\", "/").lower()
-                out.add(t[:-3] if t.endswith(".md") else t)
+            here = p.parent.relative_to(vroot).as_posix() if p.is_relative_to(vroot) else ""
+            wiki = WIKILINK_RE.findall(text)
+            md = [unquote(x) for x in MDLINK_RE.findall(text)]
+            for t, is_md in [(x, False) for x in wiki] + [(x, True) for x in md]:
+                t = t.strip().replace("\\", "/")
+                t = t[:-3] if t.lower().endswith(".md") else t
+                if t.startswith("/"):  # absoluto a partir da raiz do vault
+                    out.add(t.lstrip("/").lower())
+                    continue
+                # relativo à nota (../Processos/A, ./A); link Markdown sem ./ também pode ser relativo à nota
+                if t.startswith(("./", "../")) or (is_md and here):
+                    r = posixpath.normpath(posixpath.join(here, t))
+                    if not r.startswith(".."):
+                        out.add(r.lower())
+                if not t.startswith(("./", "../")):
+                    out.add(t.lower())  # caminho a partir da raiz ou só o nome (o Obsidian acha pelo mais curto)
     return out
 
 
@@ -1121,7 +1242,7 @@ FM_KEY_RE = re.compile(r"---\n(?:(?!---\n).*\n)*?chave: (.+)\n")  # só dentro d
 def _curated(props, body):
     """Curadoria = algo do analista abaixo do marcador ou uma property preservada (status, responsável…)."""
     props = props if isinstance(props, dict) else {}
-    if any(props.get(k) not in (None, "", []) for k in PRESERVE_PROPS):
+    if any(props.get(k) not in (None, "", [], GENERATED_DEFAULTS.get(k)) for k in CURATION_PROPS):
         return True
     if MANUAL not in body:
         return False
@@ -1141,7 +1262,7 @@ def prune_orphans(v):
     `Notas fora do inventário atual.md`. Num vault publicado em Git, nota velha engana o time e a IA."""
     base = v.root / v.folder
     written = {Path(p).resolve() for p in v.written}
-    v.pruned, v.orphans_kept, v.redirects_kept = [], [], []
+    v.pruned, v.orphans_kept, v.redirects_kept, v.prune_skipped = [], [], [], []
     redirects, targets = [], None
     for p in sorted(base.rglob("*")):
         if not p.is_file() or p.resolve() in written or any(x.startswith(".") for x in p.relative_to(base).parts):
@@ -1156,6 +1277,9 @@ def prune_orphans(v):
                 continue
             if MANUAL not in text:
                 continue  # nota do time (sem marcador do dvinv): não é nossa
+            if not _covered(v, rel):  # etapa sem cobertura completa: a ausência não prova remoção
+                v.prune_skipped.append(rel)
+                continue
             if _has_curation(text):
                 v.orphans_kept.append(rel)
             else:
@@ -1164,20 +1288,56 @@ def prune_orphans(v):
         elif p.name in GENERATED_FILES and "/" not in rel:
             p.unlink()
             v.pruned.append(rel)
-    if redirects:  # redirecionamento fica só enquanto alguma nota escrita por pessoas apontar para ele
+    reused = getattr(v, "reused", {})
+    if redirects or reused:  # só lê os links do vault quando há o que decidir
         # a cópia de trabalho deste ambiente + o resto do vault publicado (notas do time, outros ambientes), sem a
         # versão publicada deste ambiente, que a cópia substitui
-        roots = [(base, None)] + ([(v.link_scan_root, tuple(Path(v.folder).parts))]
-                                  if getattr(v, "link_scan_root", None) else [])
+        roots = [(base, None, v.root)] + ([(v.link_scan_root, tuple(Path(v.folder).parts), v.link_scan_root)]
+                                          if getattr(v, "link_scan_root", None) else [])
         targets = _link_targets(roots, set(redirects))
+
+        def linked(full):
+            full = full.lower()
+            return any(t == full or full.endswith("/" + t) for t in targets)
+        orphan_of = {}
+        for r in v.orphans_kept:
+            m = FM_KEY_RE.match((base / r).read_text(encoding="utf-8", errors="replace")[:4096])
+            if m:
+                orphan_of[str(yaml.safe_load(m.group(1)))] = f"{v.folder}/{r[:-3]}"
+        # redirecionamento fica enquanto alguma nota escrita por pessoas apontar para ele; o destino é refeito pela
+        # chave a cada render (A → B → C: o de A leva a C)
         for p in redirects:
-            full = p.relative_to(v.root).as_posix()[:-3].lower()
-            if any(t == full or full.endswith("/" + t) for t in targets):
-                v.redirects_kept.append(p.relative_to(base).as_posix())
-                v.written.append(p)  # entra na varredura de segredos com o resto
-            else:
+            rel_full = p.relative_to(v.root).as_posix()[:-3]
+            if not linked(rel_full):
                 p.unlink()
                 v.pruned.append(p.relative_to(base).as_posix())
+                continue
+            text = p.read_text(encoding="utf-8", errors="replace")
+            props, body = split_frontmatter(text)
+            key = str(props.get("para") or "")
+            heads = props.get("secoes")
+            if heads is None:  # redirecionamento da versão anterior: seções só nos links do corpo
+                heads = re.findall(r"^- \[\[[^\]#]+#([^\]|]+)\|", body, re.M)
+            novo = redirect_text(p.stem, key, heads, v.rel_of_key(key), orphan_of.get(key))
+            if novo != text:
+                p.write_text(novo, encoding="utf-8", newline="\n")
+            v.redirects_kept.append(p.relative_to(base).as_posix())
+            v.written.append(p)  # entra na varredura de segredos com o resto
+        # nome reaproveitado com link manual antigo: a nota nova avisa (e guarda `nome_anterior` até o analista
+        # revisar os links), em vez de o link abrir outro componente sem aviso
+        v.reuse_flagged = []
+        for low, (rel_, old_key) in sorted(reused.items()):
+            p = v.root / f"{rel_}.md"
+            if not p.exists() or not linked(rel_):
+                continue
+            props, body = split_frontmatter(p.read_text(encoding="utf-8"))
+            if str(props.get("chave")) == old_key or props.get("nome_anterior"):
+                continue
+            props["nome_anterior"] = old_key
+            body = with_reuse_notice(body, old_key, v.rel_of_key(old_key))
+            fm = yaml.safe_dump(props, allow_unicode=True, sort_keys=False, width=1000).strip()
+            p.write_text(f"---\n{fm}\n---\n{body}", encoding="utf-8", newline="\n")
+            v.reuse_flagged.append(rel_)
     note = f"{v.folder}/{ORPHANS_NOTE}"
     if v.orphans_kept:
         v.write(note, {"tipo": "secao", "notas": len(v.orphans_kept), "tags": v.tags("secao")}, "\n".join([

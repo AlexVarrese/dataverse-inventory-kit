@@ -128,6 +128,16 @@ aparece como "data de modificação". Primeira extração: a nota diz que não h
 - Windows: o nome da nota encurta para o caminho absoluto (com a cópia de trabalho) caber em 259 caracteres,
   contados em UTF-16 como o Windows conta (emoji vale 2);
   nome encurtado igual a outro ganha ` (n)`. Raiz longa demais: o render para e pede `vault_root` curto.
+- Só etapa com cobertura completa (status `ok`, e as de que ela depende também) remove ou move para órfãs as notas
+  da pasta dela; com etapa falha, parcial ou fora do `--only`, as notas ficam como estavam.
+- Snapshot de outro ambiente (URL diferente) é recusado antes de gravar. Edição no vault durante o render impede a
+  publicação (rode de novo); a trava vale para o ambiente e para o destino do vault.
+- Nome de nota que passou a ser de outro componente e tem link manual antigo: a nota nova avisa ("Nome
+  reaproveitado") e guarda `nome_anterior` até o analista apagar.
+- Links reconhecidos (para redirecionamento e aviso): `[[caminho/nota]]`, `[[nota]]`, `[[nota#seção]]`,
+  `[[nota|texto]]`, `![[nota]]`, `[[./nota]]`/`[[../pasta/nota]]` e `[texto](caminho/nota.md)`, `(../pasta/nota.md)`,
+  `(<caminho com espaço.md>)`, `%20` — relativos a partir da nota que tem o link. Só contam links escritos por pessoas:
+  notas do time inteiras e, nas notas do dvinv, o que está abaixo do marcador.
 - Notas de componentes que não aparecem na extração atual: **removidas** se não têm nada abaixo do marcador
   manual nem property preservada; **mantidas** e listadas em `Notas fora do inventário atual.md` se têm curadoria. Notas sem o
   marcador do dvinv (escritas pelo time) nunca são tocadas.

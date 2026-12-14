@@ -1930,7 +1930,7 @@ class TestCuradoriaSegueAChave(unittest.TestCase):
         v.write(v.reserve("process", "2", "Processos", "Sozinho novo"), {}, "# Sozinho novo")
         obsidian.prune_orphans(v)
         red = (pasta / "Velho.md").read_text(encoding="utf-8")
-        self.assertTrue(red.startswith("---\ntipo: redirecionamento\npara: process:1\n---\n"), red)
+        self.assertTrue(red.startswith("---\ntipo: redirecionamento\npara: process:1\nsecoes:\n- Decisão Velho\n---\n"), red)
         self.assertIn("[[Dataverse/X/Processos/Atual|Atual]]", red)
         self.assertIn("- [[Dataverse/X/Processos/Atual#Decisão Velho|Decisão Velho]]", red)
         self.assertIn("## Decisão Velho", (pasta / "Atual.md").read_text(encoding="utf-8"), "a âncora existe na nota nova")
@@ -1976,6 +1976,79 @@ class TestCuradoriaSegueAChave(unittest.TestCase):
         self.assertEqual(len(novo), 1)
         self.assertLessEqual(obsidian.u16(novo[0]), limite)
 
+    def run_vault(self, root, writes):
+        v = obsidian.Vault(root, "Dataverse/X", "X")
+        v.index_existing()
+        for key, title in writes:
+            v.reserve("process", key, "Processos", title)
+        for key, _ in writes:
+            v.write(v.paths[("process", key)], {}, f"# {key}")
+        obsidian.prune_orphans(v)
+        return v
+
+    def test_segunda_renomeacao_redireciona_pela_chave(self):
+        """Revisão consolidada (c6bf778): A → B → C deixava o redirecionamento de A apontando para B, que já não
+        existia. O destino é resolvido pela chave a cada render."""
+        v, pasta = self.notas([("A", "process:1", "s1", "## Decisão\n\nTEXTO")])
+        (pasta.parent / "Time.md").write_text("Ver [[A#Decisão]].\n", encoding="utf-8")
+        self.run_vault(v.root, [("1", "B")])
+        self.assertIn("[[Dataverse/X/Processos/B|B]]", (pasta / "A.md").read_text(encoding="utf-8"))
+        self.run_vault(v.root, [("1", "C")])  # segunda renomeação; ninguém aponta para B
+        a = (pasta / "A.md").read_text(encoding="utf-8")
+        self.assertIn("[[Dataverse/X/Processos/C|C]]", a)
+        self.assertIn("- [[Dataverse/X/Processos/C#Decisão|Decisão]]", a)
+        self.assertNotIn("Processos/B", a)
+        self.assertFalse((pasta / "B.md").exists())
+        self.assertIn("TEXTO", (pasta / "C.md").read_text(encoding="utf-8"))
+        self.run_vault(v.root, [])  # o componente saiu do inventário: o redirecionamento diz isso
+        a = (pasta / "A.md").read_text(encoding="utf-8")
+        self.assertIn("não está mais no inventário", a)
+        self.assertIn("[[Dataverse/X/Processos/C|C]]", a, "aponta para a nota órfã que guarda a anotação")
+
+    def test_links_relativos(self):
+        """Revisão consolidada: ../Processos/A.md não era resolvido a partir da nota que tem o link."""
+        v, pasta = self.notas([("A", "process:1", "s1", "x"), ("B", "process:2", "s2", "y"), ("D", "process:4", "s4", "w")])
+        time_dir = pasta.parent / "Time" / "Atas"
+        time_dir.mkdir(parents=True)
+        (time_dir / "Ata.md").write_text("[a](../../Processos/A.md) [[../../Processos/B|b]] [d](<../Processos/D.md>)\n",
+                                         encoding="utf-8")
+        v = self.run_vault(v.root, [("1", "A2"), ("2", "B2"), ("4", "D2")])
+        self.assertEqual(sorted(v.redirects_kept), ["Processos/A.md", "Processos/B.md"],
+                         "D: ../Processos/D.md a partir de Time/Atas não é Processos/D")
+
+    def test_nome_reaproveitado_com_link_antigo_avisa(self):
+        """Revisão consolidada: quando outro componente ocupa o nome, o link antigo abria o componente novo sem
+        aviso. Com link manual antigo, a nota nova avisa e guarda `nome_anterior` até o analista revisar."""
+        v, pasta = self.notas([("A", "process:1", "s1", "ANOTACAO-DO-1"), ("S", "process:3", None, "")])
+        (pasta.parent / "Time.md").write_text("Decidido em [[A]].\n", encoding="utf-8")
+        v = self.run_vault(v.root, [("2", "A"), ("4", "S")])
+        a = (pasta / "A.md").read_text(encoding="utf-8")
+        self.assertIn("chave: process:2", a)
+        self.assertIn("nome_anterior: process:1", a)
+        self.assertIn("> [!warning] Nome reaproveitado", a)
+        self.assertIn("(`process:1`), que não está mais no inventário", a)
+        self.assertEqual(v.reuse_flagged, ["Dataverse/X/Processos/A"])
+        self.assertNotIn("nome_anterior", (pasta / "S.md").read_text(encoding="utf-8"), "sem link antigo: sem aviso")
+        self.assertIn("ANOTACAO-DO-1", (pasta / "A (2).md").read_text(encoding="utf-8"), "a anotação do 1 ficou órfã")
+        v = self.run_vault(v.root, [("2", "A"), ("4", "S")])  # próxima extração: o aviso continua
+        a = (pasta / "A.md").read_text(encoding="utf-8")
+        self.assertEqual(a.count("Nome reaproveitado"), 1)
+        (pasta / "A.md").write_text(a.replace("nome_anterior: process:1\n", ""), encoding="utf-8")  # o analista revisou
+        self.run_vault(v.root, [("2", "A"), ("4", "S")])
+        self.assertNotIn("Nome reaproveitado", (pasta / "A.md").read_text(encoding="utf-8"))
+        # com o componente antigo ainda no inventário (renomeado), o aviso aponta para onde ele está
+        v2, pasta2 = self.notas([("A", "process:1", None, "")])
+        (pasta2.parent / "Time.md").write_text("[[A]]\n", encoding="utf-8")
+        self.run_vault(v2.root, [("2", "A"), ("1", "A novo")])
+        self.assertIn("hoje em [[Dataverse/X/Processos/A novo|A novo]]", (pasta2 / "A.md").read_text(encoding="utf-8"))
+
+    def test_status_gerado_pelo_kit_nao_e_curadoria(self):
+        """Achado nasce com `status: aberto`; contar isso como curadoria guardava todo achado resolvido como órfão."""
+        v, pasta = self.notas([("F1", "finding:X-01", "aberto", ""), ("F2", "finding:X-02", "em análise", "")])
+        v = self.run_vault(v.root, [])
+        self.assertFalse((pasta / "F1.md").exists())
+        self.assertEqual(v.orphans_kept, ["Processos/F2.md"], "status mudado pelo analista é curadoria")
+
     def test_nomes_trocados_entre_dois_componentes(self):
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
@@ -1998,6 +2071,139 @@ class TestCuradoriaSegueAChave(unittest.TestCase):
         self.assertIn("chave: process:1", b)
         self.assertIn("NOTA-DO-1", b)
         self.assertIn("status: s1", b)
+
+
+class TestCoberturaEAmbienteNoRender(unittest.TestCase):
+    """Revisão consolidada (c6bf778): falha de coleta virava falsa remoção, e snapshot de um ambiente podia ser
+    publicado com o rótulo de outro."""
+
+    def setUp(self):
+        self.env = Env()
+        self.addCleanup(self.env.close)
+        self.cfg = self.env.cfg()
+        self.env.extract(self.cfg)
+        self.env.render(self.cfg)
+
+    def notas_de_processo(self):
+        return {p.relative_to(self.cfg.vault_dir).as_posix(): p.read_text(encoding="utf-8")
+                for p in (self.cfg.vault_dir / "Processos").rglob("*.md")}
+
+    def test_etapa_que_falhou_nao_remove_nem_orfaniza(self):
+        from dvinv import collectors as C
+        antes = self.notas_de_processo()
+        self.assertGreaterEqual(len(antes), 5)
+        i = [n for n, _ in C.REGISTRY].index("processes")
+        orig = C.REGISTRY[i]
+
+        def quebra(ctx):
+            raise RuntimeError("falha simulada")
+        C.REGISTRY[i] = ("processes", quebra)
+        try:
+            _, manifest, _ = self.env.extract(self.cfg)
+        finally:
+            C.REGISTRY[i] = orig
+        self.assertEqual(manifest["collectors"]["processes"]["status"], "falhou")
+        v, out = self.env.render(self.cfg)
+        self.assertEqual(self.notas_de_processo(), antes, "notas da etapa sem cobertura ficam como estavam")
+        self.assertFalse((self.cfg.vault_dir / "Notas fora do inventário atual.md").exists())
+        self.assertIn("mantidas como estavam: etapa(s) sem cobertura completa", out)
+        self.assertIn("processes", out)
+
+    def test_snapshot_de_outro_ambiente_e_recusado_antes_de_gravar(self):
+        indice = (self.cfg.vault_dir / "00 Índice.md").read_text(encoding="utf-8")
+        outro = self.env.cfg({"url": "https://outro.crm.dynamics.com"})
+        with self.assertRaises(SystemExit) as cm:
+            self.env.render(outro)
+        self.assertIn("é de outro ambiente", str(cm.exception))
+        self.assertIn("Nada foi gravado", str(cm.exception))
+        self.assertEqual((self.cfg.vault_dir / "00 Índice.md").read_text(encoding="utf-8"), indice)
+
+
+class TestEdicaoDuranteORender(unittest.TestCase):
+    """Revisão consolidada: anotação salva no vault depois da cópia sumia na troca; e duas configurações com
+    raw_dir diferente travavam separadamente o mesmo vault."""
+
+    def test_edicao_depois_da_copia_impede_a_publicacao(self):
+        from unittest import mock
+        env = Env()
+        self.addCleanup(env.close)
+        cfg = env.cfg()
+        env.extract(cfg)
+        env.render(cfg)
+        nota = next((cfg.vault_dir / "Processos").rglob("*.md"))
+        real = obsidian._render_into
+
+        def edita_no_meio(v, d):
+            nota.write_text(nota.read_text(encoding="utf-8") + "\nEDITADO-NO-OBSIDIAN\n", encoding="utf-8")
+            return real(v, d)
+        with mock.patch.object(obsidian, "_render_into", side_effect=edita_no_meio), self.assertRaises(SystemExit) as cm:
+            env.render(cfg)
+        self.assertIn("o vault mudou durante o render", str(cm.exception))
+        self.assertIn("EDITADO-NO-OBSIDIAN", nota.read_text(encoding="utf-8"), "a edição continua no vault")
+        self.assertEqual([p.name for p in Path(cfg.vault_root).iterdir() if p.name.startswith(".dvinv-render")], [])
+        env.render(cfg)  # sem edição concorrente, publica — e a anotação abaixo do marcador continua
+        self.assertIn("EDITADO-NO-OBSIDIAN", nota.read_text(encoding="utf-8"))
+
+    def test_trava_pelo_destino_do_vault(self):
+        import dataclasses
+        from dvinv import cli
+        env = Env()
+        self.addCleanup(env.close)
+        cfg = env.cfg()
+        outro = dataclasses.replace(cfg, raw_dir=Path(env.tmp) / "outro" / "_raw")
+        with cli.run_lock(cfg):
+            with self.assertRaises(SystemExit) as cm:
+                with cli.run_lock(outro):
+                    pass
+            self.assertIn("outra execução em andamento", str(cm.exception))
+        self.assertFalse(any(p.exists() for p in cli.lock_paths(cfg) + cli.lock_paths(outro)), "travas liberadas")
+        with cli.run_lock(outro):  # liberado: entra
+            pass
+
+
+class TestConferirPublicacao(unittest.TestCase):
+    """`dvinv conferir`: antes × depois de uma publicação (piloto) — curadoria, links manuais e derivados."""
+
+    def test_publicacao_sem_perda_e_com_perda(self):
+        from unittest import mock
+        from dvinv import cli, conferir
+        env = Env()
+        self.addCleanup(env.close)
+        cfg = env.cfg()
+        env.extract(cfg)
+        env.render(cfg)
+        nota = next(p for p in (cfg.vault_dir / "Processos").rglob("*.md") if "Sync conta" in p.name)
+        nota.write_text(nota.read_text(encoding="utf-8").replace("\n---\n", "\nstatus: em revisão\n---\n", 1)
+                        + "\nDECISAO-DO-ANALISTA\n", encoding="utf-8")
+        time_note = Path(cfg.vault_root) / "Time" / "Ata.md"
+        time_note.parent.mkdir(parents=True)
+        time_note.write_text(f"[[{nota.stem}]]\n", encoding="utf-8")
+        antes_root = Path(env.tmp) / "antes"
+        shutil.copytree(cfg.vault_root, antes_root, ignore=shutil.ignore_patterns(".*"))
+        antes = antes_root / cfg.vault_dir.relative_to(cfg.vault_root)
+        der = next(p for p in Path(cfg.derived_dir).iterdir() if not p.name.startswith("."))
+        with mock.patch.object(obsidian, "TITLE_MAX", 12):  # nomes mudam: curadoria migra, link vira redirecionamento
+            env.render(cfg)
+        rep = conferir.compare(antes, cfg.vault_dir, der, der)
+        self.assertEqual(conferir.problems(rep), [], conferir.text(rep))
+        self.assertEqual(rep["curadoria_perdida"], [])
+        self.assertEqual(rep["links_quebrados"], [])
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            self.assertEqual(cli.main(["conferir", "--antes", str(antes), "--depois", str(cfg.vault_dir)]), 0)
+        self.assertIn("Resultado: nada perdido", buf.getvalue())
+        # perda simulada: o texto do analista some da nota nova e o redirecionamento é apagado
+        nova = next(p for p in (cfg.vault_dir / "Processos").rglob("*.md")
+                    if "DECISAO-DO-ANALISTA" in p.read_text(encoding="utf-8"))
+        nova.write_text(nova.read_text(encoding="utf-8").replace("DECISAO-DO-ANALISTA", ""), encoding="utf-8")
+        nota.unlink()
+        rep = conferir.compare(antes, cfg.vault_dir, der, Path(env.tmp) / "sem-derivados")
+        self.assertEqual([(k, f) for k, _, f in rep["curadoria_perdida"]],
+                         [(re.search(r"^chave: (.+)$", nova.read_text(encoding="utf-8"), re.M).group(1), ["texto do analista"])])
+        self.assertEqual(rep["links_quebrados"], [nota.stem.lower()])
+        self.assertEqual(len(conferir.problems(rep)), 3, conferir.problems(rep))
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.main(["conferir", "--antes", str(antes), "--depois", str(cfg.vault_dir)]), 1)
 
 
 if __name__ == "__main__":

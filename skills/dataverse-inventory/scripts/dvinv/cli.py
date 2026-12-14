@@ -21,6 +21,9 @@ Federação — vários vaults (unidades de negócio, ambientes) lidos juntos; -
   federar              grava em --saida (padrão ./Federação): 00 Federação.md, Componentes federados.csv,
                        Coincidências de nome.csv, Soluções federadas.csv (--todos: catálogo inteiro, não só o escopo)
 
+Publicação: conferir --antes <cópia da pasta do ambiente> --depois <pasta do ambiente> [--derivados-antes …
+  --derivados-depois …] compara notas por chave, curadoria, links manuais e derivados; código 1 se algo se perdeu.
+
 Perfis: --profile metadata_only desliga e trava toda coleta que lê conteúdo ou registros.
 """
 
@@ -46,12 +49,7 @@ GAPS_SHOWN = 40  # lacunas por etapa listadas no fim da extração
 LOCK_STALE_S = 6 * 3600
 
 
-@contextmanager
-def run_lock(cfg):
-    """Uma extração/render por ambiente de cada vez (dois agentes — ex. Claude e Copilot — na mesma pasta
-    publicariam snapshots/vaults concorrentes). Trava = arquivo criado com O_EXCL; > 6 h é considerada
-    abandonada. Sem checagem de PID: no Windows os.kill(pid, 0) encerraria o processo."""
-    path = Path(cfg.raw_dir).parent / ".dvinv.lock"
+def _acquire(path, cfg):
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
         if path.exists() and time.time() - path.stat().st_mtime > LOCK_STALE_S:
@@ -63,10 +61,30 @@ def run_lock(cfg):
                  f"interrompida, apague {path}.")
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(f"pid {os.getpid()} em {socket.gethostname()} desde {time.strftime('%Y-%m-%d %H:%M:%S')}")
+    return path
+
+
+def lock_paths(cfg):
+    """Travas da execução: a do ambiente (pasta dos snapshots) e a do destino real do vault — duas configurações com
+    `raw_dir` diferente e o mesmo vault se travam mutuamente."""
+    vd = Path(cfg.vault_dir).resolve()
+    return [Path(cfg.raw_dir).parent / ".dvinv.lock", vd.parent / f".{vd.name}.dvinv.lock"]
+
+
+@contextmanager
+def run_lock(cfg):
+    """Uma extração/render por ambiente e por vault de cada vez (dois agentes — ex. Claude e Copilot — na mesma
+    pasta publicariam snapshots/vaults concorrentes). Trava = arquivo criado com O_EXCL; > 6 h é considerada
+    abandonada. Sem checagem de PID: no Windows os.kill(pid, 0) encerraria o processo. Não impede edição no
+    Obsidian: essa o render detecta antes de publicar."""
+    held = []
     try:
+        for path in lock_paths(cfg):
+            held.append(_acquire(path, cfg))
         yield
     finally:
-        path.unlink(missing_ok=True)
+        for path in held:
+            path.unlink(missing_ok=True)
 
 
 class _Tee:
@@ -246,7 +264,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="dvinv", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("command", choices=["check", "escopo", "extract", "render", "all", "diff", "collectors", "snapshots",
                                         "buscar", "onde-usa", "impacto", "depende", "prompts", "onde-existe",
-                                        "federar"])
+                                        "federar", "conferir"])
     ap.add_argument("termo", nargs="?", help="buscar/onde-usa/impacto/depende/onde-existe: componente (nome, tabela.coluna, chave ou GUID)")
     ap.add_argument("-c", "--config", default="inventory.yaml")
     ap.add_argument("--only", help="lista de coletores separada por vírgula (ver 'collectors')")
@@ -264,6 +282,10 @@ def main(argv=None):
                          "sem --only, só o que falhou/faltou) e herda os demais coletores, declarando a origem")
     ap.add_argument("--vault", action="append", help="consultas: pasta do ambiente no vault (ex. vault/Dataverse/PRD); "
                     "prompts: raiz do vault; dispensa -c. onde-existe/federar: repetir, um por unidade (ROTULO=pasta)")
+    ap.add_argument("--antes", help="conferir: cópia da pasta do ambiente no vault antes da publicação")
+    ap.add_argument("--depois", help="conferir: a pasta do ambiente depois da publicação")
+    ap.add_argument("--derivados-antes", help="conferir: pasta _derived/<run> anterior (opcional)")
+    ap.add_argument("--derivados-depois", help="conferir: pasta _derived/<run> publicada (opcional)")
     ap.add_argument("--saida", default="Federação", help="federar: pasta onde gravar (padrão ./Federação)")
     ap.add_argument("--todos", action="store_true", help="federar: catálogo inteiro de cada vault, não só o escopo")
     args = ap.parse_args(argv)
@@ -290,6 +312,13 @@ def main(argv=None):
         print("[dvinv] --no-snapshot é obsoleto: cada extração já é um snapshot próprio (opção ignorada)",
               file=sys.stderr)
 
+    if args.command == "conferir":
+        from . import conferir
+        if not (args.antes and args.depois):
+            sys.exit("conferir exige --antes <cópia da pasta do ambiente> e --depois <pasta do ambiente>")
+        rep = conferir.compare(args.antes, args.depois, args.derivados_antes, args.derivados_depois)
+        print(conferir.text(rep))
+        return 1 if conferir.problems(rep) else 0
     if args.command in ("onde-existe", "federar"):
         from . import federacao
         if not args.vault:
