@@ -1790,9 +1790,19 @@ class TestCuradoriaSegueAChave(unittest.TestCase):
         chave = re.search(r"^chave: (.+)$", texto, re.M).group(1)
         nota.write_text(texto.replace("\n---\n", "\nstatus: em revisão\n---\n", 1)
                         + "\nANOTACAO-DO-ANALISTA\n", encoding="utf-8")
+        # nota do time fora da pasta do ambiente, com link manual para a nota que vai mudar de nome
+        time_note = Path(cfg.vault_root) / "Time" / "Reunião.md"
+        time_note.parent.mkdir(parents=True)
+        time_note.write_text(f"Decidido em [[{nota.stem}]].\n", encoding="utf-8")
+        outra = next(p for p in (cfg.vault_dir / "Processos").rglob("*.md") if "Atualiza projeto" in p.name)
+        outra.write_text(outra.read_text(encoding="utf-8") + "\nANOTADA-SEM-LINK\n", encoding="utf-8")
         with mock.patch.object(obsidian, "TITLE_MAX", 12):  # como o encurtamento do Windows numa raiz longa
             v, out = env.render(cfg)
-        self.assertFalse(nota.exists(), "a nota antiga saiu")
+        red = nota.read_text(encoding="utf-8")
+        self.assertTrue(red.startswith("---\ntipo: redirecionamento\n"), "link manual: fica o redirecionamento")
+        self.assertFalse(outra.exists(), "sem link: a nota antiga saiu")
+        self.assertEqual(time_note.read_text(encoding="utf-8"), f"Decidido em [[{nota.stem}]].\n")
+        self.assertIn("1 redirecionamento(s) mantido(s) para links manuais", out)
         por_chave = {}
         for p in cfg.vault_dir.rglob("*.md"):
             m = re.search(r"^chave: (.+)$", p.read_text(encoding="utf-8"), re.M)
@@ -1847,6 +1857,7 @@ class TestCuradoriaSegueAChave(unittest.TestCase):
         self.assertIn("NOTA-DO-1", novo)
         self.assertIn("status: s1", novo)
         self.assertIn("status: s2", novo2)
+        obsidian.prune_orphans(v)  # sem link manual para elas, os redirecionamentos saem
         self.assertFalse((pasta / "Antigo.md").exists() or (pasta / "Antigo2.md").exists())
 
     def test_duplicata_e_caminho_reaproveitado_juntos(self):
@@ -1876,6 +1887,7 @@ class TestCuradoriaSegueAChave(unittest.TestCase):
         self.assertIn("### Trazido de `Velho` (outra nota deste componente)", t)
         self.assertIn("- `status` na outra nota: s9", t)
         self.assertIn("TEXTO-VELHO", t)
+        obsidian.prune_orphans(v)
         self.assertFalse(velho.exists())
         v2 = obsidian.Vault(v.root, "Dataverse/X", "X")  # de novo, sem mudança: não junta outra vez
         v2.index_existing()
@@ -1905,6 +1917,64 @@ class TestCuradoriaSegueAChave(unittest.TestCase):
         self.assertNotEqual(novo[0].name, cheio.name)
         self.assertEqual(v.prev_by_key["process:1"], [novo[0].relative_to(tmp).as_posix()[:-3]])
         self.assertIn("NOTA", novo[0].read_text(encoding="utf-8"))
+
+    def test_link_manual_para_a_nota_que_saiu_vira_redirecionamento(self):
+        """Revisão do PR #6: a seção de Velho.md ia para Atual.md, mas o link manual [[Velho#Decisão Velho]] de outra
+        nota quebrava. Fica um redirecionamento enquanto houver link; nota do time não é alterada."""
+        v, pasta = self.notas([("Atual", "process:1", "s1", "TEXTO-ATUAL"),
+                               ("Velho", "process:1", None, "## Decisão Velho\n\nTEXTO-VELHO"),
+                               ("Sozinho", "process:2", "s2", "")])
+        time_note = pasta.parent / "Reunião.md"  # nota do time (sem o marcador do dvinv)
+        time_note.write_text("Ver [[Velho#Decisão Velho|a decisão]] e [o resto](Processos/Sozinho.md).\n", encoding="utf-8")
+        v.write(v.reserve("process", "1", "Processos", "Atual"), {}, "# Atual")
+        v.write(v.reserve("process", "2", "Processos", "Sozinho novo"), {}, "# Sozinho novo")
+        obsidian.prune_orphans(v)
+        red = (pasta / "Velho.md").read_text(encoding="utf-8")
+        self.assertTrue(red.startswith("---\ntipo: redirecionamento\npara: process:1\n---\n"), red)
+        self.assertIn("[[Dataverse/X/Processos/Atual|Atual]]", red)
+        self.assertIn("- [[Dataverse/X/Processos/Atual#Decisão Velho|Decisão Velho]]", red)
+        self.assertIn("## Decisão Velho", (pasta / "Atual.md").read_text(encoding="utf-8"), "a âncora existe na nota nova")
+        self.assertIn("[[Dataverse/X/Processos/Sozinho novo|", (pasta / "Sozinho.md").read_text(encoding="utf-8"),
+                      "link Markdown também conta")
+        self.assertEqual(sorted(v.redirects_kept), ["Processos/Sozinho.md", "Processos/Velho.md"])
+        self.assertEqual(time_note.read_text(encoding="utf-8"),
+                         "Ver [[Velho#Decisão Velho|a decisão]] e [o resto](Processos/Sozinho.md).\n")
+        self.assertEqual(v.orphans_kept, [], "redirecionamento não é órfã")
+        # o link some: na execução seguinte o redirecionamento sai
+        time_note.write_text("sem links\n", encoding="utf-8")
+        v2 = obsidian.Vault(v.root, "Dataverse/X", "X")
+        v2.index_existing()
+        self.assertNotIn("process:1", [k for k, r in v2.prev_by_key.items() if any("Velho" in x for x in r)])
+        v2.write(v2.reserve("process", "1", "Processos", "Atual"), {}, "# Atual")
+        v2.write(v2.reserve("process", "2", "Processos", "Sozinho novo"), {}, "# Sozinho novo")
+        obsidian.prune_orphans(v2)
+        self.assertFalse((pasta / "Velho.md").exists() or (pasta / "Sozinho.md").exists())
+
+    def test_limite_do_windows_conta_em_utf16(self):
+        """Revisão do PR #6: emoji vale 2 unidades no caminho do Windows; com len() o nome parecia caber."""
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        v = obsidian.Vault(tmp, "Dataverse/X", "X")
+        limite = obsidian.u16(tmp) + 1 + len("Dataverse/X/Processos/Business Process Flows/") + len(obsidian.NAME_SUFFIX) + 45
+        v.limit_paths(obsidian.u16(tmp), limit=limite)
+        cabe = lambda rel, extra=0: obsidian.u16(tmp) + 1 + obsidian.u16(rel) + 3 + extra <= limite  # noqa: E731
+        # reserva: título só de emoji
+        rel = v.reserve("process", "9", "Processos", "😀" * 80)
+        self.assertTrue(cabe(rel, len(" (999)")), (obsidian.u16(rel), limite))
+        self.assertEqual(obsidian.cut16("a😀b", 2), "a", "não parte o emoji")
+        # nome temporário de uma nota que já enche o limite em UTF-16
+        pasta = tmp / "Dataverse" / "X" / "Processos"
+        pasta.mkdir(parents=True, exist_ok=True)
+        resto = v.path_room - obsidian.u16("Dataverse/X/Processos/") - 3 - 4
+        stem = "😀" * (resto // 2) + "n" * (resto % 2) + " (2)"
+        cheio = pasta / f"{stem}.md"
+        cheio.write_text(f"---\nambiente: X\nchave: process:1\n---\n# x\n\n{obsidian.MANUAL}\n\nNOTA\n", encoding="utf-8")
+        self.assertEqual(obsidian.u16(cheio), limite)
+        v.index_existing()
+        v._park(cheio, f"Dataverse/X/Processos/{stem}", "process:1")
+        novo = [p for p in pasta.iterdir()]
+        self.assertEqual(len(novo), 1)
+        self.assertLessEqual(obsidian.u16(novo[0]), limite)
 
     def test_nomes_trocados_entre_dois_componentes(self):
         tmp = Path(tempfile.mkdtemp())
