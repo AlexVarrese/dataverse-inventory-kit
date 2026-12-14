@@ -218,7 +218,7 @@ registros (código, definições, uso de campos, extras de dados), mesmo que o n
 | Comparar ambientes/datas | `... diff -c inventory.yaml --a <snapshot> --b <snapshot>` |
 | Isto existe em outra unidade? (vários vaults) | `... onde-existe <nome> --vault A=<vault A> --vault B=<vault B>` |
 | Visão consolidada de várias unidades | `... federar --vault A=<vault A> --vault B=<vault B> --saida Federação` |
-| Conferir uma publicação (piloto, vault com curadoria) | copie a pasta do ambiente antes; depois `... conferir --antes <cópia> --depois Dataverse/<AMB> [--derivados-antes … --derivados-depois …]` (código 1 se perdeu curadoria, link manual ou derivado) |
+| Conferir uma publicação (piloto, vault com curadoria) | copie a pasta do ambiente antes; depois `... conferir --antes <cópia> --depois Dataverse/<AMB> [--derivados-antes … --derivados-depois …]` (código 1 se perdeu curadoria, quebrou link manual, link passou a abrir outro componente sem aviso ou faltou derivado) |
 
 **Primeira publicação num vault com curadoria:** faça um piloto numa cópia descartável, com `vault_root`, `raw_dir`
 e `derived_dir` próprios, e uma extração inicial completa (sem `--completar` se ainda não há snapshot-base). Durante

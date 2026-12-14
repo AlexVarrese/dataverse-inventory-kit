@@ -243,8 +243,21 @@ class Vault:
         cur = None
         if path.exists():
             old_props, old_body = split_frontmatter(path.read_text(encoding="utf-8"))
-            old_key = str(old_props.get("chave") or key)
-            if key is None or old_key == key:
+            old_props = old_props if isinstance(old_props, dict) else {}
+            if old_props.get("tipo") == REDIRECT:
+                # redirecionamento: a identidade anterior do caminho é o componente para onde ele leva (`para`). Outro
+                # componente ocupando o nome é reaproveitamento (link antigo abriria o componente errado): avisa. O
+                # redirecionamento não tem curadoria, então é só sobrescrito; o próprio componente voltando ao nome
+                # antigo também só sobrescreve.
+                old_key = str(old_props.get("para") or "")
+                if key is not None and old_key and old_key != key:
+                    self.reused = getattr(self, "reused", {})
+                    self.reused[rel.lower()] = (rel, old_key)
+            else:
+                old_key = str(old_props.get("chave") or key)
+            if old_props.get("tipo") == REDIRECT:
+                pass
+            elif key is None or old_key == key:
                 cur = (old_props, old_body)
             else:
                 # o caminho era de outro componente (saiu do inventário ou mudou de nome): a nota dele vai para um

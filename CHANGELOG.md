@@ -26,6 +26,15 @@ Origem pelo publisher (`scope.origem`, padrão ligado)
 - O escopo do manifest ganhou `origem`, `exclude_publishers` e `microsoft_publishers`: snapshot anterior não serve de
   base para `--completar`.
 
+Revisão do PR #8
+- **Redirecionamento ocupado por outro componente avisa.** Se o caminho era um redirecionamento (para o componente
+  que agora está em outro nome) e um terceiro componente passa a ocupá-lo, a identidade anterior é o `para` do
+  redirecionamento: com link manual antigo, a nota nova ganha o aviso "Nome reaproveitado" e `nome_anterior`.
+  Antes, o link antigo abria o componente errado sem aviso. O próprio componente voltando ao nome antigo só
+  sobrescreve o redirecionamento.
+- **`conferir` aponta link que trocou de componente.** Link manual que abria um componente antes e outro depois, sem o
+  aviso de nome reaproveitado, entra no resultado (código 1). A identidade de um redirecionamento é o `para` dele.
+
 Revisão consolidada (antes do piloto)
 - **Sem cobertura, sem remoção.** Etapa que falhou, foi parcial, não rodou ou não trouxe dados — ou que depende de
   uma assim (`DEPENDS`) — não remove nem move para órfãs as notas da pasta dela: hash íntegro prova que os arquivos
