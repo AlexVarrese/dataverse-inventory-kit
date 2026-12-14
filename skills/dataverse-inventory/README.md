@@ -218,6 +218,12 @@ registros (código, definições, uso de campos, extras de dados), mesmo que o n
 | Comparar ambientes/datas | `... diff -c inventory.yaml --a <snapshot> --b <snapshot>` |
 | Isto existe em outra unidade? (vários vaults) | `... onde-existe <nome> --vault A=<vault A> --vault B=<vault B>` |
 | Visão consolidada de várias unidades | `... federar --vault A=<vault A> --vault B=<vault B> --saida Federação` |
+| Conferir uma publicação (piloto, vault com curadoria) | copie a pasta do ambiente antes; depois `... conferir --antes <cópia> --depois Dataverse/<AMB> [--derivados-antes … --derivados-depois …]` (código 1 se perdeu curadoria, link manual ou derivado) |
+
+**Primeira publicação num vault com curadoria:** faça um piloto numa cópia descartável, com `vault_root`, `raw_dir`
+e `derived_dir` próprios, e uma extração inicial completa (sem `--completar` se ainda não há snapshot-base). Durante
+o render, nada de Obsidian, editor ou sincronização gravando na pasta: se o vault mudar depois da cópia de trabalho, o
+render não publica (para não perder a edição) e pede para rodar de novo. Confira com `conferir` antes de liberar.
 
 **Quem usa cada campo e o que dispara quando ele muda:** a nota de cada tabela tem a seção **Uso dos campos**
 (formulários e views em quantidade; eventos onChange, JavaScript, plugins, business rules, workflows, BPFs, actions

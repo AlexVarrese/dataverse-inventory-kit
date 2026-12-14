@@ -18,7 +18,7 @@ skills/dataverse-inventory/
   scripts/validar-windows.ps1       roteiro de validação no Windows (o uso real é CMD)
   scripts/dvinv/
     cli.py        comandos: check escopo extract render all diff collectors snapshots buscar onde-usa impacto depende
-                  prompts onde-existe federar
+                  prompts onde-existe federar conferir
     config.py     DEEP_DEFAULTS (núcleo + extras), EXTRAS, PROFILES (metadata_only), carga do yaml
     client.py     cliente HTTP read-only (keep-alive, gzip, retry/429, parallel, get_many, get_batch, entity_definitions)
     scope.py      regra única de escopo + filtro de componentes da Microsoft
@@ -31,6 +31,7 @@ skills/dataverse-inventory/
     resumo.py     linha "N na org · M no escopo · processado" e tabela-resumo
     consulta.py   buscar/onde-usa/impacto/depende lendo só os CSVs do vault
     federacao.py  onde-existe/federar: vários vaults (unidades) lidos juntos, sem nova extração
+    conferir.py   conferir: vault antes × depois de uma publicação (curadoria, links manuais, derivados)
     render/       obsidian.py (orquestra), catalog, maps, navigation, structure, agents, bases, canvas
   tests/test_pipeline.py            pipeline completo contra uma org simulada (FakeClient)
   tests/test_regressao_p0.py        regressões (unittest)
