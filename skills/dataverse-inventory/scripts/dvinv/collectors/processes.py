@@ -264,23 +264,29 @@ def flow_contract(definition, trig_name, trig, clientdata):
                 walk((case or {}).get("actions") if isinstance(case, dict) else None)
             walk((a.get("default") or {}).get("actions"))
     walk((definition or {}).get("actions"))
-    # saída = respostas 2xx confirmadas; erro (4xx/5xx) e status por expressão (pode ser 200 ou 500) ficam
-    # separados em `respostas`. Campo com tipos diferentes entre respostas 2xx (ramos do flow) mostra os dois.
-    por_nome = {}
-    for nome, _, st, fields in c["respostas"]:
+    c["saida"], c["sucesso"], c["dinamicas"] = classifica_respostas(c["respostas"])
+    return c
+
+
+def classifica_respostas(respostas):
+    """→ (saída, sucesso, dinâmicas). Saída = campos das respostas 2xx fixas; erro (4xx/5xx) e status por
+    expressão (pode ser 200 ou 500) ficam de fora. Campo com tipos diferentes entre respostas 2xx (ramos do flow)
+    mostra os dois. Usada também no render, para snapshot de versão anterior do kit."""
+    saida, sucesso, dinamicas, por_nome = [], [], [], {}
+    for nome, _, st, fields in respostas:
         kind = status_kind(st)
         if kind == "dinamico":
-            c["dinamicas"].append(nome)
+            dinamicas.append(nome)
         if kind != "sucesso":
             continue
-        c["sucesso"].append(nome)
-        for n, t, d in fields:
+        sucesso.append(nome)
+        for n, t, d in fields or []:
             if n not in por_nome:
                 por_nome[n] = [n, t, d]
-                c["saida"].append(por_nome[n])
+                saida.append(por_nome[n])
             elif t not in por_nome[n][1].split(" ou "):
                 por_nome[n][1] += f" ou {t}"
-    return c
+    return saida, sucesso, dinamicas
 
 
 XAML_PROP_RE = re.compile(r'<x:Property\s+Name="([^"]+)"\s+Type="(In|Out)Argument\(([^"]*)\)"\s*>(.*?)</x:Property>', re.S)

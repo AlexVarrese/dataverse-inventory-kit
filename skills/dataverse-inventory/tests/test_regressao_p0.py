@@ -1701,6 +1701,15 @@ class TestContratoDeProcessos(unittest.TestCase):
         self.assertIn("### Respostas com status dinâmico\n\n| Resposta | Status | Nome | Tipo | Descrição |", md)
         self.assertIn("| Responder | @variables('st') | dados | Object | — |", md)
         self.assertNotIn("Outras respostas (erro)", md)
+        # snapshot do PR #4 (status por expressão como sucesso): o render reclassifica sem recoletar
+        antigo = {"chamada": "HTTP POST", "entrada": [], "saida": [["dados", "Object", ""], ["id", "String", ""]],
+                  "sucesso": ["Ok", "Dinamica"], "respostas": [["Ok", "Http", "200", [["id", "String", ""]]],
+                                                               ["Dinamica", "Http", "@x", [["dados", "Object", ""]]]]}
+        md = "\n".join(contract_block(antigo))
+        self.assertIn("### Saída\n\n| Nome | Tipo | Descrição |\n|---|---|---|\n| id | String | — |\n\n", md)
+        self.assertIn("- Saída acima: resposta(s) 2xx Ok\n", md)
+        self.assertIn("| Dinamica | @x | dados | Object | — |", md)
+        self.assertEqual(antigo["sucesso"], ["Ok", "Dinamica"], "o dicionário do snapshot não é alterado")
 
 
 class TestPublicacaoConjunta(unittest.TestCase):
@@ -1839,6 +1848,63 @@ class TestCuradoriaSegueAChave(unittest.TestCase):
         self.assertIn("status: s1", novo)
         self.assertIn("status: s2", novo2)
         self.assertFalse((pasta / "Antigo.md").exists() or (pasta / "Antigo2.md").exists())
+
+    def test_duplicata_e_caminho_reaproveitado_juntos(self):
+        """Revisão do PR #5: nota vazia em A e anotada em Antigo, do mesmo componente; outro componente ocupa A. A
+        nota vazia movida virava a referência da chave, B nascia vazia e a anotada ficava órfã."""
+        v, pasta = self.notas([("A", "process:1", None, ""), ("Antigo", "process:1", "s1", "NOTA-DO-1")])
+        v.write(v.reserve("process", "2", "Processos", "A"), {}, "# A")
+        v.write(v.reserve("process", "1", "Processos", "B"), {}, "# B")
+        obsidian.prune_orphans(v)
+        b = (pasta / "B.md").read_text(encoding="utf-8")
+        self.assertIn("NOTA-DO-1", b)
+        self.assertIn("status: s1", b)
+        self.assertEqual(v.orphans_kept, [], "o componente existe: nada de órfã")
+        self.assertEqual(sorted(p.name for p in pasta.iterdir()), ["A.md", "B.md"])
+
+    def test_duas_duplicatas_com_curadoria_sao_juntadas(self):
+        """Duas notas da mesma chave, as duas com texto e properties: nada é descartado em silêncio."""
+        v, pasta = self.notas([("Atual", "process:1", "s1", "TEXTO-ATUAL"), ("Velho", "process:1", "s9", "TEXTO-VELHO")])
+        velho = pasta / "Velho.md"
+        velho.write_text(velho.read_text(encoding="utf-8").replace("status: s9\n", "status: s9\nresponsavel: Ana\n"),
+                         encoding="utf-8")
+        v.write(v.reserve("process", "1", "Processos", "Atual"), {}, "# Atual")
+        t = (pasta / "Atual.md").read_text(encoding="utf-8")
+        self.assertIn("status: s1", t, "a property da nota atual vale")
+        self.assertIn("responsavel: Ana", t, "a que só a outra tinha vem junto")
+        self.assertIn("TEXTO-ATUAL", t)
+        self.assertIn("### Trazido de `Velho` (outra nota deste componente)", t)
+        self.assertIn("- `status` na outra nota: s9", t)
+        self.assertIn("TEXTO-VELHO", t)
+        self.assertFalse(velho.exists())
+        v2 = obsidian.Vault(v.root, "Dataverse/X", "X")  # de novo, sem mudança: não junta outra vez
+        v2.index_existing()
+        v2.write(v2.reserve("process", "1", "Processos", "Atual"), {}, "# Atual")
+        self.assertEqual((pasta / "Atual.md").read_text(encoding="utf-8").count("TEXTO-VELHO"), 1)
+
+    def test_nome_temporario_cabe_no_limite_do_windows(self):
+        """Revisão do PR #5: nota que já terminava em " (2)" ganhava outro sufixo e passava de 259 caracteres."""
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        v = obsidian.Vault(tmp, "Dataverse/X", "X")
+        limite = len(str(tmp)) + 1 + len("Dataverse/X/Processos/Business Process Flows/") + len(obsidian.NAME_SUFFIX) + 45
+        v.limit_paths(len(str(tmp)), limit=limite)
+        pasta = tmp / "Dataverse" / "X" / "Processos"
+        pasta.mkdir(parents=True)
+        stem = "n" * (v.path_room - len("Dataverse/X/Processos/") - len(".md") - 4) + " (2)"
+        cheio = pasta / f"{stem}.md"
+        cheio.write_text(f"---\nambiente: X\nchave: process:1\n---\n# x\n\n{obsidian.MANUAL}\n\nNOTA\n", encoding="utf-8")
+        self.assertEqual(len(str(cheio)), limite)
+        v.index_existing()
+        rel = f"Dataverse/X/Processos/{stem}"
+        v._park(cheio, rel, "process:1")
+        novo = [p for p in pasta.iterdir()]
+        self.assertEqual(len(novo), 1)
+        self.assertLessEqual(len(str(novo[0])), limite)
+        self.assertRegex(novo[0].name, r" \(\d+\)\.md$")
+        self.assertNotEqual(novo[0].name, cheio.name)
+        self.assertEqual(v.prev_by_key["process:1"], [novo[0].relative_to(tmp).as_posix()[:-3]])
+        self.assertIn("NOTA", novo[0].read_text(encoding="utf-8"))
 
     def test_nomes_trocados_entre_dois_componentes(self):
         tmp = Path(tempfile.mkdtemp())
