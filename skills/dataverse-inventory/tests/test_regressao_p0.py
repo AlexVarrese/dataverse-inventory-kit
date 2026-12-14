@@ -1604,8 +1604,9 @@ class TestContratoDeProcessos(unittest.TestCase):
         self.assertEqual(c["entrada"], [["ids", "Array de String (ou nulo)", False, ""],
                                         ["obs", "String (ou nulo)", False, "7"], ["qualquer", "?", False, ""],
                                         ["tupla", "Array", False, ""]])
-        self.assertEqual(c["saida"], [["codigo", "Integer ou String", ""], ["extra", "Boolean", ""]])
-        self.assertEqual(c["sucesso"], ["Ok A", "Ok B", "Fim"], "status por expressão conta como sucesso")
+        self.assertEqual(c["saida"], [["codigo", "Integer ou String", ""]])
+        self.assertEqual(c["sucesso"], ["Ok A", "Ok B"])
+        self.assertEqual(c["dinamicas"], ["Fim"], "status por expressão pode ser 200 ou 500: não entra na saída 2xx")
         self.assertEqual([x[:3] for x in c["respostas"] if x[0] == "Erro"], [["Erro", "Http", "400"]])
 
     def test_contrato_com_defeito_nao_derruba_a_analise_do_flow(self):
@@ -1689,10 +1690,17 @@ class TestContratoDeProcessos(unittest.TestCase):
                                        "sucesso": ["Ok"], "respostas": [["Ok", "Http", "200", [["id", "String", ""]]],
                                                                         ["Erro", "Http", "400", [["erro", "String", ""]]]]}))
         self.assertIn("- Respostas: Ok (Http 200, 1 campo(s)); Erro (Http 400, 1 campo(s))", md)
-        self.assertIn("- Saída acima: resposta(s) de sucesso Ok", md)
+        self.assertIn("- Saída acima: resposta(s) 2xx Ok", md)
         self.assertIn("### Outras respostas (erro)\n\n| Resposta | Status | Nome | Tipo | Descrição |", md)
         self.assertIn("| Erro | 400 | erro | String | — |", md)
         self.assertNotIn("| Ok | 200 |", md)
+        md = "\n".join(contract_block({"chamada": "HTTP POST", "entrada": [], "saida": [], "sucesso": [],
+                                       "dinamicas": ["Responder"],
+                                       "respostas": [["Responder", "Http", "@variables('st')", [["dados", "Object", ""]]]]}))
+        self.assertIn("nenhuma resposta com status 2xx fixo", md)
+        self.assertIn("### Respostas com status dinâmico\n\n| Resposta | Status | Nome | Tipo | Descrição |", md)
+        self.assertIn("| Responder | @variables('st') | dados | Object | — |", md)
+        self.assertNotIn("Outras respostas (erro)", md)
 
 
 class TestPublicacaoConjunta(unittest.TestCase):
@@ -1711,7 +1719,7 @@ class TestPublicacaoConjunta(unittest.TestCase):
         self.dfinal = next(p for p in Path(self.cfg.derived_dir).iterdir() if not p.name.startswith("."))
         (self.dfinal / "findings.json").write_text("[]  # MARCA-ANTERIOR", encoding="utf-8")
 
-    def falha_ao_mover(self, quando):
+    def falha_ao_mover(self, quando, erro=OSError):
         from unittest import mock
         real = obsidian._rename_retry
 
@@ -1719,8 +1727,9 @@ class TestPublicacaoConjunta(unittest.TestCase):
             if quando(Path(src), Path(dst)):
                 raise OSError("falha simulada")
             return real(src, dst, *a, **k)
-        with mock.patch.object(obsidian, "_rename_retry", side_effect=fake), self.assertRaises(OSError):
+        with mock.patch.object(obsidian, "_rename_retry", side_effect=fake), self.assertRaises(erro) as cm:
             self.env.render(self.cfg)
+        return cm.exception
 
     def confere_anterior(self):
         self.assertIn("MARCA-ANTERIOR", self.indice.read_text(encoding="utf-8"), "vault anterior devolvido")
@@ -1737,6 +1746,18 @@ class TestPublicacaoConjunta(unittest.TestCase):
     def test_falha_ao_publicar_o_vault_devolve_os_dois(self):
         self.falha_ao_mover(lambda src, dst: dst == self.cfg.vault_dir and ".dvinv-render-" in str(src))
         self.confere_anterior()
+
+    def test_destino_dos_derivados_preso_nao_impede_devolver_o_vault(self):
+        """Revisão do PR #4: com o destino dos derivados preso (falha também ao devolver), a restauração parava no
+        primeiro erro e o vault ficava só no backup."""
+        e = self.falha_ao_mover(lambda src, dst: dst == self.dfinal, erro=SystemExit)
+        self.assertIn("MARCA-ANTERIOR", self.indice.read_text(encoding="utf-8"), "vault devolvido mesmo assim")
+        self.assertIn("não foi possível devolver tudo", str(e))
+        bak = [p for p in Path(self.cfg.derived_dir).iterdir() if p.name.startswith(".old-")]
+        self.assertEqual(len(bak), 1)
+        self.assertIn(str(bak[0]), str(e), "a mensagem diz onde está o anterior")
+        self.assertIn("MARCA-ANTERIOR", (bak[0] / "findings.json").read_text(encoding="utf-8"))
+        self.assertFalse(any(".dvinv-old-" in p.name for p in self.cfg.vault_dir.parent.iterdir()), "backup do vault voltou")
 
     def test_sem_falha_publica_os_dois(self):
         self.env.render(self.cfg)
@@ -1777,6 +1798,47 @@ class TestCuradoriaSegueAChave(unittest.TestCase):
         self.assertIn("ANOTACAO-DO-ANALISTA", t)
         self.assertIn("mudaram de nome; status e anotações foram junto", out)
         self.assertFalse((cfg.vault_dir / "Notas fora do inventário atual.md").exists())
+
+    def notas(self, specs):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        pasta = tmp / "Dataverse" / "X" / "Processos"
+        pasta.mkdir(parents=True)
+        for nome, key, status, txt in specs:
+            st = f"status: {status}\n" if status else ""
+            (pasta / f"{nome}.md").write_text(f"---\nambiente: X\nchave: {key}\n{st}---\n# {nome}\n\n"
+                                              f"{obsidian.MANUAL}\n\n## Notas do analista\n\n{txt}\n", encoding="utf-8")
+        v = obsidian.Vault(tmp, "Dataverse/X", "X")
+        v.index_existing()
+        return v, pasta
+
+    def test_caminho_reaproveitado_por_outro_componente_nao_apaga_a_curadoria(self):
+        """Revisão do PR #4: o 1 saiu do inventário e o 2 ocupou o nome dele; a nota do 1 era sobrescrita e a
+        anotação só ficava em memória (nem na nota nova nem nas órfãs)."""
+        v, pasta = self.notas([("A", "process:1", "s1", "NOTA-DO-1"), ("C", "process:3", None, "")])
+        v.write(v.reserve("process", "2", "Processos", "A"), {}, "# A")
+        v.write(v.reserve("process", "4", "Processos", "C"), {}, "# C")
+        obsidian.prune_orphans(v)
+        a = (pasta / "A.md").read_text(encoding="utf-8")
+        self.assertIn("chave: process:2", a)
+        self.assertNotIn("NOTA-DO-1", a)
+        self.assertEqual(v.orphans_kept, ["Processos/A (2).md"], "a nota do 1 ficou como órfã, listada")
+        self.assertIn("NOTA-DO-1", (pasta / "A (2).md").read_text(encoding="utf-8"))
+        self.assertFalse((pasta / "C (2).md").exists(), "a do 3, sem curadoria, foi removida")
+        self.assertEqual(sorted(p.name for p in pasta.iterdir()), ["A (2).md", "A.md", "C.md"])
+
+    def test_vault_ja_duplicado_prefere_a_nota_com_curadoria(self):
+        """Revisão do PR #4: com duas notas da mesma chave (versão anterior), o render ficava com a cópia vazia
+        do caminho atual. Status sozinho também é curadoria."""
+        v, pasta = self.notas([("Novo", "process:1", None, ""), ("Antigo", "process:1", "s1", "NOTA-DO-1"),
+                               ("Novo2", "process:2", None, ""), ("Antigo2", "process:2", "s2", "")])
+        v.write(v.reserve("process", "1", "Processos", "Novo"), {}, "# Novo")
+        v.write(v.reserve("process", "2", "Processos", "Novo2"), {}, "# Novo2")
+        novo, novo2 = (pasta / "Novo.md").read_text(encoding="utf-8"), (pasta / "Novo2.md").read_text(encoding="utf-8")
+        self.assertIn("NOTA-DO-1", novo)
+        self.assertIn("status: s1", novo)
+        self.assertIn("status: s2", novo2)
+        self.assertFalse((pasta / "Antigo.md").exists() or (pasta / "Antigo2.md").exists())
 
     def test_nomes_trocados_entre_dois_componentes(self):
         tmp = Path(tempfile.mkdtemp())

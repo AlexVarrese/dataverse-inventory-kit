@@ -26,6 +26,19 @@ Origem pelo publisher (`scope.origem`, padrão ligado)
 - O escopo do manifest ganhou `origem`, `exclude_publishers` e `microsoft_publishers`: snapshot anterior não serve de
   base para `--completar`.
 
+Correções da revisão do PR #4
+- **Caminho reaproveitado não apaga curadoria.** Quando um componente saía do inventário e outro ganhava o mesmo nome
+  de nota, a anotação do antigo ficava só em memória e a nota era sobrescrita. Agora a nota antiga vai para
+  `<nome> (n)` antes de a nova ser gravada: se o componente dela ainda existe, a curadoria segue para a nota nova
+  dele; se não, ela fica em `Notas fora do inventário atual` (com curadoria) ou é removida (sem).
+- **Vault já duplicado.** Com duas notas da mesma chave (versão anterior do kit), o render preferia a cópia vazia do
+  caminho atual; agora fica a que tem curadoria e a outra sai. Property preservada (`status`, `responsavel`…) conta
+  como curadoria também para manter nota órfã.
+- **Volta da publicação.** Cada backup é devolvido por conta própria (vault primeiro): o destino dos derivados preso
+  não impede mais o vault de voltar. O que não voltar é dito na mensagem, com o caminho do anterior.
+- **Status dinâmico.** Resposta com status por expressão (pode ser 200 ou 500) não entra mais na saída: fica em
+  `### Respostas com status dinâmico`, com o próprio esquema. A saída é só a das respostas 2xx fixas.
+
 Correções da revisão do PR #3
 - **Publicação conjunta do vault e dos derivados.** O render apagava o vault anterior antes de publicar os derivados
   (`findings.json`, `dependencies.json`), e a troca dos derivados não tinha nova tentativa nem volta: uma falha
