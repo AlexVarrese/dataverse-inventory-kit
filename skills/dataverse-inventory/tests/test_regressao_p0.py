@@ -1383,6 +1383,15 @@ class TestFederacao(unittest.TestCase):
              "Dataverse/HML/Processos/sync.md", "Dataverse/HML/Tabelas/account.md", "sim", "sim"],
         ], [], [("ContosoBase", "1.1.0.0", True)], "20261020T080000Z")
 
+    def test_mesmo_vault_duas_vezes_e_recusado(self):
+        """Revisão do PR #3: a mesma pasta com dois rótulos contava cada componente como presente em duas unidades."""
+        for specs in ([f"A={self.a}", f"B={self.a}"], [str(self.tmp / "unidadeA"), f"B={self.a}"],
+                      [f"A={self.a}", f"B={self.a / '..' / 'PRD'}"]):
+            with self.assertRaises(SystemExit) as cm:
+                self.fed.fontes(specs)
+            self.assertIn("o mesmo vault entrou mais de uma vez", str(cm.exception))
+        self.assertEqual(len(self.fed.fontes([f"A={self.a}", f"B={self.b}"])), 2)
+
     def test_federa_chave_nome_e_solucao(self):
         fs = self.fed.fontes([str(self.tmp / "unidadeA"), f"B={self.b}"])
         self.assertEqual([(f.label, f.extracao) for f in fs], [("unidadeA/PRD", "2026-10-15"), ("B", "2026-10-20")])
@@ -1570,9 +1579,47 @@ class TestContratoDeProcessos(unittest.TestCase):
         self.assertEqual(c["chamada"], "HTTP POST /clientes/{id}")
         self.assertEqual(c["entrada"], [["documento", "String", True, "CPF ou CNPJ"], ["data", "String (date-time)", False, ""],
                                         ["itens", "Array de Integer", False, ""], ["livre", "?", False, ""]])
-        self.assertEqual(c["saida"], [["nome", "String", ""], ["score", "Number", ""], ["erro", "?", "chave do corpo"]])
-        self.assertEqual(c["respostas"], [["Ok", "Http", "200", 2], ["Erro cliente", "Http", "400", 2]])
+        # saída = só a resposta de sucesso; a de erro fica separada, com os próprios campos
+        self.assertEqual(c["saida"], [["nome", "String", ""], ["score", "Number", ""]])
+        self.assertEqual(c["sucesso"], ["Ok"])
+        self.assertEqual(c["respostas"], [["Ok", "Http", "200", [["nome", "String", ""], ["score", "Number", ""]]],
+                                          ["Erro cliente", "Http", "400", [["erro", "?", "chave do corpo"],
+                                                                           ["nome", "?", "chave do corpo"]]]])
         self.assertNotIn("outputs('y')", json.dumps(c), "valores e expressões do corpo nunca são gravados")
+
+    def test_tipos_anulaveis_e_respostas_de_sucesso_com_tipos_diferentes(self):
+        """Revisão do PR #3: item de array com tipo em lista derrubava o parser (TypeError) e a saída misturava
+        os campos das respostas 200 e 400, ficando com o primeiro tipo."""
+        trig = {"type": "Request", "kind": "Http", "inputs": {"schema": {"type": "object", "required": "sim",
+            "properties": {"ids": {"type": "array", "items": {"type": ["string", "null"]}},
+                           "obs": {"type": ["null", "string"], "title": 7}, "qualquer": {"type": []},
+                           "tupla": {"type": "array", "items": [{"type": "string"}]}}}}}
+        r = lambda st, props: {"type": "Response", "inputs": {"statusCode": st, "schema": {  # noqa: E731
+            "type": "object", "properties": props}}}
+        acoes = {"Cond": {"type": "If", "actions": {"Ok_A": r(200, {"codigo": {"type": "integer"}})},
+                          "else": {"actions": {"Ok_B": r(201, {"codigo": {"type": "string"}}),
+                                               "Erro": r(400, {"codigo": {"type": "string"}, "erro": {"type": "string"}})}}},
+                 "Fim": r("@variables('st')", {"extra": {"type": "boolean"}})}
+        c = self.flow(trig, acoes)
+        self.assertEqual(c["entrada"], [["ids", "Array de String (ou nulo)", False, ""],
+                                        ["obs", "String (ou nulo)", False, "7"], ["qualquer", "?", False, ""],
+                                        ["tupla", "Array", False, ""]])
+        self.assertEqual(c["saida"], [["codigo", "Integer ou String", ""], ["extra", "Boolean", ""]])
+        self.assertEqual(c["sucesso"], ["Ok A", "Ok B", "Fim"], "status por expressão conta como sucesso")
+        self.assertEqual([x[:3] for x in c["respostas"] if x[0] == "Erro"], [["Erro", "Http", "400"]])
+
+    def test_contrato_com_defeito_nao_derruba_a_analise_do_flow(self):
+        from unittest import mock
+        from dvinv.collectors import processes
+        cd = {"properties": {"definition": {"triggers": {"manual": {"type": "Request", "kind": "Http"}},
+                                            "actions": {"Chama": {"type": "Http", "inputs": {"uri": "https://erp.contoso.example/x"}}}},
+                             "connectionReferences": {"sql": {"api": {"name": "shared_sql"}}}}}
+        with mock.patch.object(processes, "flow_contract", side_effect=TypeError("quebrado")):
+            info = processes.parse_flow(json.dumps(cd))
+        self.assertNotIn("contract", info)
+        self.assertEqual(info["contract_error"], "TypeError: quebrado")
+        self.assertEqual((info["trigger"], info["connectors"], info["http_hosts"], info["actions"]),
+                         ("Instantâneo", ["sql"], ["erp.contoso.example"], 1))
 
     def test_power_apps_v2_v1_dataverse_e_agendado(self):
         v2 = self.flow({"type": "Request", "kind": "PowerAppV2", "inputs": {"schema": {"type": "object", "required": ["text"],
@@ -1637,7 +1684,122 @@ class TestContratoDeProcessos(unittest.TestCase):
         md = "\n".join(contract_block({"chamada": "Power Apps (v1)", "entrada": [], "saida": [["r", "?", ""]],
                                        "respostas": [["Responder", "PowerApp", "200", 1]], "origem": "inferido"}))
         self.assertIn("Entrada inferida das referências `triggerBody()`", md)
-        self.assertIn("- Respostas: Responder (PowerApp 200, 1 campo(s))", md)
+        self.assertIn("- Respostas: Responder (PowerApp 200, 1 campo(s))", md, "snapshot da versão anterior do kit")
+        md = "\n".join(contract_block({"chamada": "HTTP POST", "entrada": [], "saida": [["id", "String", ""]],
+                                       "sucesso": ["Ok"], "respostas": [["Ok", "Http", "200", [["id", "String", ""]]],
+                                                                        ["Erro", "Http", "400", [["erro", "String", ""]]]]}))
+        self.assertIn("- Respostas: Ok (Http 200, 1 campo(s)); Erro (Http 400, 1 campo(s))", md)
+        self.assertIn("- Saída acima: resposta(s) de sucesso Ok", md)
+        self.assertIn("### Outras respostas (erro)\n\n| Resposta | Status | Nome | Tipo | Descrição |", md)
+        self.assertIn("| Erro | 400 | erro | String | — |", md)
+        self.assertNotIn("| Ok | 200 |", md)
+
+
+class TestPublicacaoConjunta(unittest.TestCase):
+    """Revisão do PR #3: vault e derivados publicados juntos — os dois novos ou os dois anteriores."""
+
+    def setUp(self):
+        self.env = Env()
+        self.addCleanup(self.env.close)
+        self.cfg = self.env.cfg()
+        self.env.extract(self.cfg)
+        self.env.render(self.cfg)
+        self.indice = self.cfg.vault_dir / "00 Índice.md"
+        # no corpo gerado (o que fica abaixo do marcador manual é preservado de propósito)
+        self.indice.write_text(self.indice.read_text(encoding="utf-8").replace("# Inventário", "# MARCA-ANTERIOR", 1),
+                               encoding="utf-8")
+        self.dfinal = next(p for p in Path(self.cfg.derived_dir).iterdir() if not p.name.startswith("."))
+        (self.dfinal / "findings.json").write_text("[]  # MARCA-ANTERIOR", encoding="utf-8")
+
+    def falha_ao_mover(self, quando):
+        from unittest import mock
+        real = obsidian._rename_retry
+
+        def fake(src, dst, *a, **k):
+            if quando(Path(src), Path(dst)):
+                raise OSError("falha simulada")
+            return real(src, dst, *a, **k)
+        with mock.patch.object(obsidian, "_rename_retry", side_effect=fake), self.assertRaises(OSError):
+            self.env.render(self.cfg)
+
+    def confere_anterior(self):
+        self.assertIn("MARCA-ANTERIOR", self.indice.read_text(encoding="utf-8"), "vault anterior devolvido")
+        self.assertIn("MARCA-ANTERIOR", (self.dfinal / "findings.json").read_text(encoding="utf-8"),
+                      "derivados anteriores devolvidos")
+        sobras = [p.name for base in (self.cfg.vault_dir.parent, Path(self.cfg.derived_dir), Path(self.cfg.vault_root))
+                  for p in base.iterdir() if re.match(r"\.(dvinv|old-|staging-|.*\.dvinv-old)", p.name)]
+        self.assertEqual(sobras, [], "sem backup, cópia de trabalho ou staging esquecidos")
+
+    def test_falha_ao_publicar_os_derivados_devolve_os_dois(self):
+        self.falha_ao_mover(lambda src, dst: src.name.startswith(".staging-"))
+        self.confere_anterior()
+
+    def test_falha_ao_publicar_o_vault_devolve_os_dois(self):
+        self.falha_ao_mover(lambda src, dst: dst == self.cfg.vault_dir and ".dvinv-render-" in str(src))
+        self.confere_anterior()
+
+    def test_sem_falha_publica_os_dois(self):
+        self.env.render(self.cfg)
+        self.assertNotIn("MARCA-ANTERIOR", self.indice.read_text(encoding="utf-8"))
+        self.assertNotIn("MARCA-ANTERIOR", (self.dfinal / "findings.json").read_text(encoding="utf-8"))
+
+
+class TestCuradoriaSegueAChave(unittest.TestCase):
+    """Revisão do PR #3: quando o nome da nota muda (encurtamento do Windows, componente renomeado, vault em outra
+    pasta), status e anotação vão para a nota nova, e a antiga sai — antes ficavam duas notas para a mesma chave."""
+
+    def test_vault_existente_com_nomes_encurtados(self):
+        from unittest import mock
+        env = Env()
+        self.addCleanup(env.close)
+        cfg = env.cfg()
+        env.extract(cfg)
+        env.render(cfg)
+        nota = next(p for p in (cfg.vault_dir / "Processos").rglob("*.md") if "Sync conta" in p.name)
+        texto = nota.read_text(encoding="utf-8")
+        chave = re.search(r"^chave: (.+)$", texto, re.M).group(1)
+        nota.write_text(texto.replace("\n---\n", "\nstatus: em revisão\n---\n", 1)
+                        + "\nANOTACAO-DO-ANALISTA\n", encoding="utf-8")
+        with mock.patch.object(obsidian, "TITLE_MAX", 12):  # como o encurtamento do Windows numa raiz longa
+            v, out = env.render(cfg)
+        self.assertFalse(nota.exists(), "a nota antiga saiu")
+        por_chave = {}
+        for p in cfg.vault_dir.rglob("*.md"):
+            m = re.search(r"^chave: (.+)$", p.read_text(encoding="utf-8"), re.M)
+            if m:
+                por_chave.setdefault(m.group(1), []).append(p.name)
+        self.assertEqual({k: n for k, n in por_chave.items() if len(n) > 1}, {}, "uma nota por chave")
+        nova = cfg.vault_dir.parent.parent / (v.paths[("process", chave.split(":", 1)[1])] + ".md")
+        self.assertEqual(nova.parent, nota.parent)
+        self.assertLess(len(nova.stem), len(nota.stem))
+        t = nova.read_text(encoding="utf-8")
+        self.assertIn("status: em revisão", t)
+        self.assertIn("ANOTACAO-DO-ANALISTA", t)
+        self.assertIn("mudaram de nome; status e anotações foram junto", out)
+        self.assertFalse((cfg.vault_dir / "Notas fora do inventário atual.md").exists())
+
+    def test_nomes_trocados_entre_dois_componentes(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        pasta = tmp / "Dataverse" / "X" / "Processos"
+        pasta.mkdir(parents=True)
+        for nome, key, txt in (("A", "process:1", "NOTA-DO-1"), ("B", "process:2", "NOTA-DO-2")):
+            (pasta / f"{nome}.md").write_text(f"---\nambiente: X\nchave: {key}\nstatus: s{key[-1]}\n---\n# {nome}\n\n"
+                                              f"{obsidian.MANUAL}\n\n## Notas do analista\n\n{txt}\n", encoding="utf-8")
+        v = obsidian.Vault(tmp, "Dataverse/X", "X")
+        v.index_existing()
+        r2 = v.reserve("process", "2", "Processos", "A")  # o 2 agora se chama A
+        r1 = v.reserve("process", "1", "Processos", "B")  # e o 1, B
+        v.write(r2, {}, "# A")
+        v.write(r1, {}, "# B")
+        a, b = (pasta / "A.md").read_text(encoding="utf-8"), (pasta / "B.md").read_text(encoding="utf-8")
+        self.assertIn("chave: process:2", a)
+        self.assertIn("NOTA-DO-2", a)
+        self.assertIn("status: s2", a)
+        self.assertNotIn("NOTA-DO-1", a)
+        self.assertIn("chave: process:1", b)
+        self.assertIn("NOTA-DO-1", b)
+        self.assertIn("status: s1", b)
 
 
 if __name__ == "__main__":
