@@ -77,6 +77,13 @@ def contract_block(c):
     """Seção "Contrato (entrada e saída)" do processo: o que quem chama envia e recebe (gatilho/argumentos/resposta)."""
     if not c:
         return []
+    resp = c.get("respostas") or []
+    if resp and all(isinstance(r[3], list) for r in resp):
+        # snapshot de versão anterior do kit (status por expressão contava como sucesso): reclassifica no render,
+        # sem recoletar — as respostas guardam status e campos
+        from ..collectors.processes import classifica_respostas
+        c = dict(c)
+        c["saida"], c["sucesso"], c["dinamicas"] = classifica_respostas(resp)
     b = ["", "## Contrato (entrada e saída)", "", f"- Chamada: {c.get('chamada') or '—'}"]
     if c.get("mensagem"):  # Action clássica: o nome da mensagem é o que vai na URL da Web API
         b += [f"- Mensagem: `{c['mensagem']}`"]
@@ -85,7 +92,6 @@ def contract_block(c):
     b += ["", "### Entrada", "", mdtable(["Nome", "Tipo", "Obrigatório", "Descrição"],
                                          [[n, t, bool(o), d] for n, t, o, d in c.get("entrada") or []]),
           "### Saída", "", mdtable(["Nome", "Tipo", "Descrição"], [list(x) for x in c.get("saida") or []])]
-    resp = c.get("respostas") or []
     if resp:
         # versão anterior do kit gravava a quantidade de campos no lugar da lista
         qtd = lambda f: f if isinstance(f, int) else len(f or [])  # noqa: E731
@@ -165,11 +171,10 @@ class Vault:
                 key = str(yaml.safe_load(m.group(1)))
             except yaml.YAMLError:
                 continue
-            rel = p.relative_to(self.root).as_posix()[:-3]
-            # chave repetida (vault com duplicata de uma versão anterior): fica a nota com curadoria
-            if key not in self.prev_by_key or (not _has_curation_file(self.root / (self.prev_by_key[key] + ".md"))
-                                               and _has_curation_file(p)):
-                self.prev_by_key[key] = rel
+            # todas as notas da chave: vault com duplicata (versão anterior do kit) tem mais de uma
+            self.prev_by_key.setdefault(key, []).append(p.relative_to(self.root).as_posix()[:-3])
+        for rels in self.prev_by_key.values():
+            rels.sort()
 
     # ---------- caminhos e links ----------
     def reserve(self, kind, key, subfolder, title):
@@ -210,7 +215,7 @@ class Vault:
         manual = f"{MANUAL}\n\n## Notas do analista\n\n"
         node = getattr(self, "node_of", {}).get(rel)
         key = f"{node[0]}:{node[1]}" if node else None
-        cur = other = None
+        cur = None
         if path.exists():
             old_props, old_body = split_frontmatter(path.read_text(encoding="utf-8"))
             old_key = str(old_props.get("chave") or key)
@@ -221,17 +226,22 @@ class Vault:
                 # nome livre em vez de ser sobrescrita — se o componente ainda existir, a curadoria segue para a
                 # nota nova dele; se não, a nota fica como órfã (com curadoria) ou é removida (sem)
                 self._park(path, rel, old_key)
-        prev = getattr(self, "prev_by_key", {}).get(key) if key else None
-        if prev and prev.lower() != rel.lower():
+        # outras notas antigas desta chave (nome mudou, ou duplicata de versão anterior do kit)
+        others = []
+        for prev in (getattr(self, "prev_by_key", {}).get(key) or []) if key else []:
             cand = self.root / (prev + ".md")
-            if cand.exists():
-                c_props, c_body = split_frontmatter(cand.read_text(encoding="utf-8"))
-                if str(c_props.get("chave")) == key:  # ainda é a nota antiga deste componente
-                    other = (c_props, c_body, cand)
-        src, moved = cur, None
-        # vault com duplicata (versão anterior do kit): a nota com curadoria vale mais que a cópia vazia
-        if other and (cur is None or (not _curated(*cur) and _curated(*other[:2]))):
-            src, moved = other[:2], other[2]
+            if prev.lower() == rel.lower() or not cand.exists():
+                continue
+            c_props, c_body = split_frontmatter(cand.read_text(encoding="utf-8"))
+            if str(c_props.get("chave")) == key:  # ainda é uma nota antiga deste componente
+                others.append((c_props, c_body, cand))
+        # base: a nota do caminho atual se tiver curadoria; senão, a primeira antiga com curadoria. A curadoria
+        # das demais é juntada à base (nada é descartado em silêncio) e as antigas saem.
+        cands = ([(cur[0], cur[1], None)] if cur else []) + others
+        base = next((c for c in cands if _curated(c[0], c[1])), cands[0] if cands else None)
+        src = (base[0], base[1]) if base else None
+        extras = [c for c in cands if c is not base and _curated(c[0], c[1])]
+        moved = [c[2] for c in others]
         if src:
             old_props, old_body = src
             for k in PRESERVE_PROPS:
@@ -239,6 +249,23 @@ class Vault:
                     props[k] = old_props[k]
             if MANUAL in old_body:
                 manual = old_body[old_body.index(MANUAL):]
+        for e_props, e_body, e_path in extras:
+            nome = e_path.stem if e_path else path.stem
+            junta = []
+            for k in sorted(PRESERVE_PROPS):
+                val = e_props.get(k)
+                if val in (None, "", []):
+                    continue
+                if props.get(k) in (None, "", []):
+                    props[k] = val
+                elif props[k] != val:
+                    junta.append(f"- `{k}` na outra nota: {val}")
+            tail = e_body.split(MANUAL, 1)[1].replace("## Notas do analista", "", 1).strip() if MANUAL in e_body else ""
+            if tail:
+                junta.append(tail)
+            if junta:
+                manual = (manual.rstrip() + f"\n\n### Trazido de `{nome}` (outra nota deste componente)\n\n"
+                          + "\n".join(junta) + "\n")
         # sem data de extração por nota: re-extrair sem mudança no ambiente não pode mudar 2 mil arquivos
         # (a data fica no 00 Índice, no 01 Ambiente e no manifesto do snapshot)
         # `chave` (a mesma dos CSVs e do `dvinv onde-usa`) e `id` (GUID do Dataverse): permitem achar a nota
@@ -255,21 +282,31 @@ class Vault:
         # a nota antiga do componente sai: a curadoria veio para a nova (senão ficariam duas notas, e os links
         # apontariam para a nova, sem status nem anotação). Se o caminho antigo é de outro componente nesta
         # extração, a escrita dele sobrescreve.
-        if moved is not None and moved.exists():
-            moved.unlink()
-            self.migrated = getattr(self, "migrated", [])
-            self.migrated.append((prev, rel))
+        for m in moved:
+            if m.exists():
+                m.unlink()
+                self.migrated = getattr(self, "migrated", [])
+                self.migrated.append((m.relative_to(self.root).as_posix()[:-3], rel))
 
     def _park(self, path, rel, old_key):
         """Tira do caminho a nota de outro componente antes de sobrescrever: renomeia para `<nome> (n)` livre
-        (fora das reservas desta extração) e aponta a chave dela para lá."""
+        (fora das reservas desta extração e dentro do limite de caminho do Windows) e troca, na lista da chave
+        dela, o caminho antigo pelo novo — as outras notas da chave continuam na lista."""
+        head, _, stem = rel.rpartition("/")
         n = 2
-        while f"{rel} ({n})".lower() in self.taken or (self.root / f"{rel} ({n}).md").exists():
+        while True:
+            suf = f" ({n})"
+            name = stem
+            if self.path_room is not None:  # mesmo orçamento do reserve: "<pasta>/<nota> (n).md" cabe no limite
+                name = stem[:max(1, self.path_room - len(head) - 1 - len(suf) - len(".md"))].rstrip() or "nota"
+            dest_rel = f"{head}/{name}{suf}"
+            if dest_rel.lower() not in self.taken and not (self.root / f"{dest_rel}.md").exists():
+                break
             n += 1
-        dest = self.root / f"{rel} ({n}).md"
-        os.replace(path, dest)
+        os.replace(path, self.root / f"{dest_rel}.md")
         self.prev_by_key = getattr(self, "prev_by_key", {})
-        self.prev_by_key[old_key] = f"{rel} ({n})"
+        rels = [r for r in self.prev_by_key.get(old_key, []) if r.lower() != rel.lower()]
+        self.prev_by_key[old_key] = sorted(rels + [dest_rel])
 
     def tags(self, kind):
         return ["dataverse", f"dataverse/{kind}", f"ambiente/{safe(self.env).lower().replace(' ', '-')}"]
@@ -1007,13 +1044,6 @@ ORPHANS_NOTE = "Notas fora do inventário atual"
 
 
 FM_KEY_RE = re.compile(r"---\n(?:(?!---\n).*\n)*?chave: (.+)\n")  # só dentro do frontmatter
-
-
-def _has_curation_file(p):
-    try:
-        return _has_curation(Path(p).read_text(encoding="utf-8", errors="replace"))
-    except OSError:
-        return False
 
 
 def _curated(props, body):

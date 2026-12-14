@@ -26,6 +26,19 @@ Origem pelo publisher (`scope.origem`, padrão ligado)
 - O escopo do manifest ganhou `origem`, `exclude_publishers` e `microsoft_publishers`: snapshot anterior não serve de
   base para `--completar`.
 
+Correções da revisão do PR #5
+- **Todas as notas da chave juntas.** Com duplicata (versão anterior do kit) e nome reaproveitado ao mesmo tempo, a
+  cópia vazia movida virava a referência da chave: a nota ativa nascia vazia e a anotada ficava órfã com o
+  componente ainda no inventário. Agora o render considera todas as notas antigas da chave: a base é a do caminho
+  atual se tiver curadoria, senão a primeira antiga com curadoria; as outras saem.
+- **Duas notas com curadoria não perdem nada.** Texto e properties da outra nota são juntados à base, em
+  `### Trazido de <nota> (outra nota deste componente)`; property com valor diferente aparece ali, a da base vale.
+- **Nome temporário no limite do Windows.** A nota tirada do caminho (`<nome> (n)`) é encurtada para caber no mesmo
+  orçamento do resto do vault; antes, nome que já terminava em ` (2)` passava de 259 caracteres.
+- **Snapshot anterior reclassificado no render.** Respostas com status por expressão gravadas como sucesso por um
+  snapshot do PR #4 são reclassificadas ao renderizar (as respostas guardam status e campos); não é preciso
+  recoletar. Snapshot do PR #3 ou anterior (sem os campos por resposta) precisa de `--only processes --completar`.
+
 Correções da revisão do PR #4
 - **Caminho reaproveitado não apaga curadoria.** Quando um componente saía do inventário e outro ganhava o mesmo nome
   de nota, a anotação do antigo ficava só em memória e a nota era sobrescrita. Agora a nota antiga vai para

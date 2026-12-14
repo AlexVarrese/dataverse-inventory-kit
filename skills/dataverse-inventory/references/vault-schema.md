@@ -117,8 +117,9 @@ aparece como "data de modificação". Primeira extração: a nota diz que não h
 - Properties mantidas: `status`, `responsavel`, `decisao`, `prazo`, `revisado`, `tags_extra`.
 - A preservação segue a `chave` do componente, não o nome do arquivo: se o nome da nota muda (componente renomeado,
   encurtamento do Windows, vault em outra pasta), status e anotação vão para a nota nova e a antiga sai. Nome que
-  passa a ser de outro componente: a nota antiga vai para `<nome> (n)` antes de ser sobrescrita. Duas notas da
-  mesma chave (vault de versão anterior): fica a que tem curadoria.
+  passa a ser de outro componente: a nota antiga vai para `<nome> (n)` (dentro do limite de caminho do Windows)
+  antes de ser sobrescrita. Várias notas da mesma chave (vault de versão anterior): a base é a que tem curadoria, e a
+  curadoria das outras é juntada a ela em `### Trazido de <nota>`.
 - O resto é regenerado. O render escreve numa cópia de trabalho (`<vault_root>/.dvinv-render-*`) e
   troca a pasta `<vault_folder>` e os derivados do run (`out/<amb>/_derived/<run_id>/`) juntos, só no fim, depois
   da varredura de segredos; se qualquer troca falhar, os dois anteriores voltam. Edições feitas no vault *durante*
