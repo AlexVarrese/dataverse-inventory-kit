@@ -57,6 +57,23 @@ def safe(name, maxlen=TITLE_MAX):
     return (s[:maxlen].rstrip() or "sem-nome")
 
 
+def u16(s):
+    """Tamanho como o Windows conta o caminho (unidades UTF-16): emoji e outros caracteres fora do BMP valem 2."""
+    return len(str(s).encode("utf-16-le")) // 2
+
+
+def cut16(s, n):
+    """Corta `s` em no máximo `n` unidades UTF-16, sem partir um caractere."""
+    out, used = [], 0
+    for ch in s:
+        w = 2 if ord(ch) > 0xFFFF else 1
+        if used + w > n:
+            break
+        out.append(ch)
+        used += w
+    return "".join(out)
+
+
 def cell(v):
     if v is None or v == "":
         return "—"
@@ -143,7 +160,7 @@ class Vault:
         """Windows sem LongPathsEnabled não abre arquivo com caminho absoluto acima de 259 caracteres
         (FileNotFoundError). Encurta o nome da nota para caber, a partir do tamanho da raiz onde o render grava."""
         self.path_room = (limit or WIN_MAX_PATH) - abs_root_len - 1
-        if self.path_room - len(self.folder) - len("/Processos/Business Process Flows/") - len(NAME_SUFFIX) < TITLE_MIN:
+        if self.path_room - u16(self.folder) - len("/Processos/Business Process Flows/") - len(NAME_SUFFIX) < TITLE_MIN:
             raise SystemExit(
                 f"[render] Pasta do vault longa demais para o Windows ({abs_root_len} caracteres até a raiz): as notas "
                 f"não cabem em {limit or WIN_MAX_PATH} caracteres. Use `output.vault_root` curto (ex. C:\\kb), mapeie a "
@@ -172,17 +189,20 @@ class Vault:
             except yaml.YAMLError:
                 continue
             # todas as notas da chave: vault com duplicata (versão anterior do kit) tem mais de uma
-            self.prev_by_key.setdefault(key, []).append(p.relative_to(self.root).as_posix()[:-3])
+            rel_ = p.relative_to(self.root).as_posix()[:-3]
+            self.prev_by_key.setdefault(key, []).append(rel_)
+            self.originals = getattr(self, "originals", set())
+            self.originals.add(rel_.lower())
         for rels in self.prev_by_key.values():
             rels.sort()
 
     # ---------- caminhos e links ----------
     def reserve(self, kind, key, subfolder, title):
         prefix = f"{self.folder}/{subfolder}/" if subfolder else f"{self.folder}/"
-        maxlen = TITLE_MAX
-        if self.path_room is not None:  # sobra para " (n)" de nome repetido e ".md"
-            maxlen = max(TITLE_MIN, min(TITLE_MAX, self.path_room - len(prefix) - len(NAME_SUFFIX)))
-        base = prefix + safe(title, maxlen)
+        name = safe(title, TITLE_MAX)
+        if self.path_room is not None:  # sobra para " (n)" de nome repetido e ".md", contando como o Windows (UTF-16)
+            name = cut16(name, max(TITLE_MIN, self.path_room - u16(prefix) - len(NAME_SUFFIX))).rstrip() or "sem-nome"
+        base = prefix + name
         rel, n = base, 2
         while rel.lower() in self.taken:
             rel = f"{base} ({n})"
@@ -282,11 +302,33 @@ class Vault:
         # a nota antiga do componente sai: a curadoria veio para a nova (senão ficariam duas notas, e os links
         # apontariam para a nova, sem status nem anotação). Se o caminho antigo é de outro componente nesta
         # extração, a escrita dele sobrescreve.
+        bodies = {c[2]: c[1] for c in others}
         for m in moved:
             if m.exists():
                 m.unlink()
+                m_rel = m.relative_to(self.root).as_posix()[:-3]
                 self.migrated = getattr(self, "migrated", [])
-                self.migrated.append((m.relative_to(self.root).as_posix()[:-3], rel))
+                self.migrated.append((m_rel, rel))
+                # link manual para a nota que saiu (inclusive para uma seção dela) não pode quebrar: fica um
+                # redirecionamento no caminho antigo, se ninguém mais vai ocupá-lo; prune_orphans o remove quando
+                # nenhuma nota apontar mais para ele
+                if m_rel.lower() in getattr(self, "originals", set()) and m_rel.lower() not in self.taken:
+                    self._redirect(m, m_rel, rel, key, bodies.get(m, ""))
+
+    def _redirect(self, path, old_rel, new_rel, key, old_body):
+        tail = old_body.split(MANUAL, 1)[1] if MANUAL in old_body else ""
+        heads = [h.strip() for h in re.findall(r"^#{1,6}\s+(.+?)\s*#*\s*$", tail, re.M)
+                 if h.strip() != "Notas do analista"]
+        new_name = new_rel.rsplit("/", 1)[-1]
+        b = [f"# {old_rel.rsplit('/', 1)[-1]}", "",
+             f"> [!info] Esta nota mudou para [[{new_rel}|{new_name}]] (mesmo componente, `{key}`). Status e anotações "
+             "foram junto. Este redirecionamento sai sozinho quando nenhuma nota apontar mais para ele.", ""]
+        if heads:
+            b += ["Seções do analista que estavam aqui:", ""] + [f"- [[{new_rel}#{h}|{h}]]" for h in heads]
+        fm = yaml.safe_dump({"tipo": REDIRECT, "para": key}, allow_unicode=True, sort_keys=False).strip()
+        path.write_text(f"---\n{fm}\n---\n" + "\n".join(b) + "\n", encoding="utf-8", newline="\n")
+        self.redirects = getattr(self, "redirects", [])
+        self.redirects.append(path)
 
     def _park(self, path, rel, old_key):
         """Tira do caminho a nota de outro componente antes de sobrescrever: renomeia para `<nome> (n)` livre
@@ -298,7 +340,7 @@ class Vault:
             suf = f" ({n})"
             name = stem
             if self.path_room is not None:  # mesmo orçamento do reserve: "<pasta>/<nota> (n).md" cabe no limite
-                name = stem[:max(1, self.path_room - len(head) - 1 - len(suf) - len(".md"))].rstrip() or "nota"
+                name = cut16(stem, max(1, self.path_room - u16(head) - 1 - len(suf) - len(".md"))).rstrip() or "nota"
             dest_rel = f"{head}/{name}{suf}"
             if dest_rel.lower() not in self.taken and not (self.root / f"{dest_rel}.md").exists():
                 break
@@ -341,8 +383,9 @@ def render(cfg, snapshot=None):
             print(f"[render] Cópia concluída em {time.monotonic() - copy_start:.1f}s", flush=True)
         v = Vault(stage_root, cfg.vault_folder, cfg.name)
         v.index_existing()  # curadoria segue a chave do componente quando o nome da nota muda
+        v.link_scan_root = Path(cfg.vault_root)  # notas do time e de outros ambientes também podem apontar para cá
         if os.name == "nt":  # mesma conta em toda execução: o nome da nota não muda com o pid
-            v.limit_paths(len(str(Path(cfg.vault_root).resolve())) + 1 + STAGE_RESERVE)
+            v.limit_paths(u16(Path(cfg.vault_root).resolve()) + 1 + STAGE_RESERVE)
         v.snapshot, v.run_id = snap, run_id
         if getattr(cfg, "config_path", None):
             v.config_rel = os.path.relpath(cfg.config_path, Path(cfg.vault_root).resolve()).replace(os.sep, "/")
@@ -350,7 +393,9 @@ def render(cfg, snapshot=None):
         fnd, deps_json = _render_into(v, d)
         print(f"[render] Notas geradas: {len(v.written)} em {time.monotonic() - started:.1f}s", flush=True)
         if getattr(v, "migrated", None):
-            print(f"[render] {len(v.migrated)} nota(s) mudaram de nome; status e anotações foram junto", flush=True)
+            print(f"[render] {len(v.migrated)} nota(s) mudaram de nome; status e anotações foram junto"
+                  + (f"; {len(v.redirects_kept)} redirecionamento(s) mantido(s) para links manuais"
+                     if getattr(v, "redirects_kept", None) else ""), flush=True)
         print("[render] Gravando derivados...", flush=True)
         derived.write_json("findings", fnd)
         derived.write_json("dependencies", deps_json)
@@ -1041,6 +1086,33 @@ GENERATED_FILES = {"Componentes.csv", "Dependências.csv", "Dependências ausent
                    "Candidatos a limpeza.csv", "Uso dos campos.csv",
                    "Matriz de Dependências.xlsx"}  # a planilha saiu na 0.6: some do vault no próximo render
 ORPHANS_NOTE = "Notas fora do inventário atual"
+REDIRECT = "redirecionamento"
+WIKILINK_RE = re.compile(r"\[\[([^\]|#\\]+)")
+MDLINK_RE = re.compile(r"\]\(<?([^)>#]+?)\.md(?:#[^)>]*)?>?\)")
+
+
+def _link_targets(roots, skip):
+    """Destinos de link escritos por pessoas: notas do time inteiras e, nas notas do dvinv, só o que está abaixo do
+    marcador manual (o resto é regenerado e já aponta para os caminhos novos)."""
+    from urllib.parse import unquote
+    out = set()
+    for root, excl in roots:
+        if not root.exists():
+            continue
+        for p in root.rglob("*.md"):
+            parts = p.relative_to(root).parts
+            if p in skip or any(x.startswith(".") for x in parts) or (excl and parts[:len(excl)] == excl):
+                continue
+            try:
+                text = p.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            if MANUAL in text:
+                text = text.split(MANUAL, 1)[1]
+            for t in WIKILINK_RE.findall(text) + [unquote(x) for x in MDLINK_RE.findall(text)]:
+                t = t.strip().replace("\\", "/").lower()
+                out.add(t[:-3] if t.endswith(".md") else t)
+    return out
 
 
 FM_KEY_RE = re.compile(r"---\n(?:(?!---\n).*\n)*?chave: (.+)\n")  # só dentro do frontmatter
@@ -1069,7 +1141,8 @@ def prune_orphans(v):
     `Notas fora do inventário atual.md`. Num vault publicado em Git, nota velha engana o time e a IA."""
     base = v.root / v.folder
     written = {Path(p).resolve() for p in v.written}
-    v.pruned, v.orphans_kept = [], []
+    v.pruned, v.orphans_kept, v.redirects_kept = [], [], []
+    redirects, targets = [], None
     for p in sorted(base.rglob("*")):
         if not p.is_file() or p.resolve() in written or any(x.startswith(".") for x in p.relative_to(base).parts):
             continue
@@ -1078,6 +1151,9 @@ def prune_orphans(v):
             if p.stem == ORPHANS_NOTE:
                 continue
             text = p.read_text(encoding="utf-8", errors="replace")
+            if text.startswith(f"---\ntipo: {REDIRECT}\n"):
+                redirects.append(p)
+                continue
             if MANUAL not in text:
                 continue  # nota do time (sem marcador do dvinv): não é nossa
             if _has_curation(text):
@@ -1088,6 +1164,20 @@ def prune_orphans(v):
         elif p.name in GENERATED_FILES and "/" not in rel:
             p.unlink()
             v.pruned.append(rel)
+    if redirects:  # redirecionamento fica só enquanto alguma nota escrita por pessoas apontar para ele
+        # a cópia de trabalho deste ambiente + o resto do vault publicado (notas do time, outros ambientes), sem a
+        # versão publicada deste ambiente, que a cópia substitui
+        roots = [(base, None)] + ([(v.link_scan_root, tuple(Path(v.folder).parts))]
+                                  if getattr(v, "link_scan_root", None) else [])
+        targets = _link_targets(roots, set(redirects))
+        for p in redirects:
+            full = p.relative_to(v.root).as_posix()[:-3].lower()
+            if any(t == full or full.endswith("/" + t) for t in targets):
+                v.redirects_kept.append(p.relative_to(base).as_posix())
+                v.written.append(p)  # entra na varredura de segredos com o resto
+            else:
+                p.unlink()
+                v.pruned.append(p.relative_to(base).as_posix())
     note = f"{v.folder}/{ORPHANS_NOTE}"
     if v.orphans_kept:
         v.write(note, {"tipo": "secao", "notas": len(v.orphans_kept), "tags": v.tags("secao")}, "\n".join([

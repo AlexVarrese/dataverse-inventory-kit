@@ -26,6 +26,17 @@ Origem pelo publisher (`scope.origem`, padrão ligado)
 - O escopo do manifest ganhou `origem`, `exclude_publishers` e `microsoft_publishers`: snapshot anterior não serve de
   base para `--completar`.
 
+Correções da revisão do PR #6
+- **Link manual para nota que saiu.** Quando a curadoria de uma nota vai para outra (nome mudou, duplicata juntada), o
+  caminho antigo ganha uma nota de redirecionamento (`tipo: redirecionamento`, `para: <chave>`) com link para a nota
+  nova e para cada seção do analista que estava ali (`[[<nota nova>#<seção>]]`). Ela fica só enquanto alguma nota
+  escrita por pessoas apontar para ela — notas do time inteiras e, nas notas do dvinv, o que está abaixo do
+  marcador manual, no vault todo (wikilink e link Markdown); sem link, sai no próprio render. Notas do time não são
+  alteradas. Caminho antigo ocupado por outro componente não ganha redirecionamento.
+- **Limite de caminho do Windows em UTF-16.** O orçamento do nome (reserva, verificação da raiz e nome temporário)
+  conta como o Windows: emoji e outros caracteres fora do BMP valem 2. Antes, com `len()`, o nome parecia caber e
+  passava do limite.
+
 Correções da revisão do PR #5
 - **Todas as notas da chave juntas.** Com duplicata (versão anterior do kit) e nome reaproveitado ao mesmo tempo, a
   cópia vazia movida virava a referência da chave: a nota ativa nascia vazia e a anotada ficava órfã com o

@@ -119,12 +119,14 @@ aparece como "data de modificação". Primeira extração: a nota diz que não h
   encurtamento do Windows, vault em outra pasta), status e anotação vão para a nota nova e a antiga sai. Nome que
   passa a ser de outro componente: a nota antiga vai para `<nome> (n)` (dentro do limite de caminho do Windows)
   antes de ser sobrescrita. Várias notas da mesma chave (vault de versão anterior): a base é a que tem curadoria, e a
-  curadoria das outras é juntada a ela em `### Trazido de <nota>`.
+  curadoria das outras é juntada a ela em `### Trazido de <nota>`. Nota que saiu e tem link manual apontando para
+  ela vira redirecionamento (`tipo: redirecionamento`) até ninguém mais apontar para ela.
 - O resto é regenerado. O render escreve numa cópia de trabalho (`<vault_root>/.dvinv-render-*`) e
   troca a pasta `<vault_folder>` e os derivados do run (`out/<amb>/_derived/<run_id>/`) juntos, só no fim, depois
   da varredura de segredos; se qualquer troca falhar, os dois anteriores voltam. Edições feitas no vault *durante*
   o render se perdem (a cópia é tirada no início).
-- Windows: o nome da nota encurta para o caminho absoluto (com a cópia de trabalho) caber em 259 caracteres;
+- Windows: o nome da nota encurta para o caminho absoluto (com a cópia de trabalho) caber em 259 caracteres,
+  contados em UTF-16 como o Windows conta (emoji vale 2);
   nome encurtado igual a outro ganha ` (n)`. Raiz longa demais: o render para e pede `vault_root` curto.
 - Notas de componentes que não aparecem na extração atual: **removidas** se não têm nada abaixo do marcador
   manual nem property preservada; **mantidas** e listadas em `Notas fora do inventário atual.md` se têm curadoria. Notas sem o
