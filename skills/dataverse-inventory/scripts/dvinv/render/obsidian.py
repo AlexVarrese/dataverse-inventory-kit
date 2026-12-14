@@ -85,9 +85,18 @@ def contract_block(c):
     b += ["", "### Entrada", "", mdtable(["Nome", "Tipo", "Obrigatório", "Descrição"],
                                          [[n, t, bool(o), d] for n, t, o, d in c.get("entrada") or []]),
           "### Saída", "", mdtable(["Nome", "Tipo", "Descrição"], [list(x) for x in c.get("saida") or []])]
-    if c.get("respostas"):
-        b += ["- Respostas: " + "; ".join(f"{n} ({k}{' ' + s if s else ''}, {q} campo(s))"
-                                         for n, k, s, q in c["respostas"]), ""]
+    resp = c.get("respostas") or []
+    if resp:
+        # versão anterior do kit gravava a quantidade de campos no lugar da lista
+        qtd = lambda f: f if isinstance(f, int) else len(f or [])  # noqa: E731
+        b += ["- Respostas: " + "; ".join(f"{n} ({k}{' ' + s if s else ''}, {qtd(f)} campo(s))" for n, k, s, f in resp)]
+        if c.get("sucesso"):
+            b += [f"- Saída acima: resposta(s) de sucesso {', '.join(c['sucesso'])}"]
+        outras = [[n, s, *x] for n, k, s, f in resp if n not in (c.get("sucesso") or []) and isinstance(f, list)
+                  for x in (f or [["—", "—", ""]])]
+        if outras:
+            b += ["", "### Outras respostas (erro)", "", mdtable(["Resposta", "Status", "Nome", "Tipo", "Descrição"], outras)]
+        b += [""]
     return b
 
 
@@ -124,6 +133,34 @@ class Vault:
                 f"[render] Pasta do vault longa demais para o Windows ({abs_root_len} caracteres até a raiz): as notas "
                 f"não cabem em {limit or WIN_MAX_PATH} caracteres. Use `output.vault_root` curto (ex. C:\\kb), mapeie a "
                 "pasta com `subst K: <pasta>` ou ative LongPathsEnabled.")
+
+    def index_existing(self):
+        """chave → nota que já está na cópia de trabalho (extração anterior). O nome da nota pode mudar entre
+        extrações (componente renomeado, encurtamento do Windows, pasta do vault em outro lugar): a curadoria
+        segue a chave do componente, não o caminho do arquivo."""
+        self.prev_by_key, base = {}, self.root / self.folder
+        if not base.exists():
+            return
+        for p in base.rglob("*.md"):
+            if any(x.startswith(".") for x in p.relative_to(base).parts):
+                continue
+            try:
+                with open(p, encoding="utf-8", errors="replace") as fh:
+                    head = fh.read(4096)  # `chave` vem logo depois de `ambiente`, no começo do frontmatter
+            except OSError:
+                continue
+            m = FM_KEY_RE.match(head)
+            if not m:
+                continue
+            try:
+                key = str(yaml.safe_load(m.group(1)))
+            except yaml.YAMLError:
+                continue
+            rel = p.relative_to(self.root).as_posix()[:-3]
+            # chave repetida (vault com duplicata de uma versão anterior): fica a nota com curadoria
+            if key not in self.prev_by_key or (not _has_curation_file(self.root / (self.prev_by_key[key] + ".md"))
+                                               and _has_curation_file(p)):
+                self.prev_by_key[key] = rel
 
     # ---------- caminhos e links ----------
     def reserve(self, kind, key, subfolder, title):
@@ -162,8 +199,32 @@ class Vault:
             self.written.append(path)
             return
         manual = f"{MANUAL}\n\n## Notas do analista\n\n"
+        node = getattr(self, "node_of", {}).get(rel)
+        key = f"{node[0]}:{node[1]}" if node else None
+        src, moved = None, None
         if path.exists():
             old_props, old_body = split_frontmatter(path.read_text(encoding="utf-8"))
+            # o mesmo caminho pode ter sido de outro componente (nomes trocados): não herda a curadoria dele, e a
+            # guarda para quando aquele componente for escrito no caminho novo
+            old_key = str(old_props.get("chave") or key)
+            if key is None or old_key == key:
+                src = (old_props, old_body)
+            else:
+                self.stash = getattr(self, "stash", {})
+                self.stash.setdefault(old_key, (old_props, old_body))
+        prev = getattr(self, "prev_by_key", {}).get(key) if key else None
+        if src is None and key in getattr(self, "stash", {}):
+            src = self.stash.pop(key)
+            self.migrated = getattr(self, "migrated", [])
+            self.migrated.append((prev, rel))
+        if src is None and prev and prev != rel:
+            cand = self.root / (prev + ".md")
+            if cand.exists():
+                old_props, old_body = split_frontmatter(cand.read_text(encoding="utf-8"))
+                if str(old_props.get("chave")) == key:  # ainda é a nota antiga deste componente
+                    src, moved = (old_props, old_body), cand
+        if src:
+            old_props, old_body = src
             for k in PRESERVE_PROPS:
                 if k in old_props:
                     props[k] = old_props[k]
@@ -174,7 +235,6 @@ class Vault:
         # `chave` (a mesma dos CSVs e do `dvinv onde-usa`) e `id` (GUID do Dataverse): permitem achar a nota
         # a partir de um log, chamado ou trace com grep, sem ler o vault
         ident = {}
-        node = getattr(self, "node_of", {}).get(rel)
         if node:
             ident["chave"] = f"{node[0]}:{node[1]}"
             if self.guid_of.get(node):
@@ -183,6 +243,13 @@ class Vault:
         fm = yaml.safe_dump(props, allow_unicode=True, sort_keys=False, width=1000).strip()
         path.write_text(f"---\n{fm}\n---\n{body.rstrip()}\n\n{manual.rstrip()}\n", encoding="utf-8", newline="\n")
         self.written.append(path)
+        # a nota antiga do componente sai: a curadoria veio para a nova (senão ficariam duas notas, e os links
+        # apontariam para a nova, sem status nem anotação). Se o caminho antigo é de outro componente nesta
+        # extração, a escrita dele sobrescreve.
+        if moved is not None and prev.lower() not in self.taken:
+            moved.unlink(missing_ok=True)
+            self.migrated = getattr(self, "migrated", [])
+            self.migrated.append((prev, rel))
 
     def tags(self, kind):
         return ["dataverse", f"dataverse/{kind}", f"ambiente/{safe(self.env).lower().replace(' ', '-')}"]
@@ -216,6 +283,7 @@ def render(cfg, snapshot=None):
             shutil.copytree(final_dir, stage_dir)  # preserva edições do analista e notas antigas
             print(f"[render] Cópia concluída em {time.monotonic() - copy_start:.1f}s", flush=True)
         v = Vault(stage_root, cfg.vault_folder, cfg.name)
+        v.index_existing()  # curadoria segue a chave do componente quando o nome da nota muda
         if os.name == "nt":  # mesma conta em toda execução: o nome da nota não muda com o pid
             v.limit_paths(len(str(Path(cfg.vault_root).resolve())) + 1 + STAGE_RESERVE)
         v.snapshot, v.run_id = snap, run_id
@@ -224,6 +292,8 @@ def render(cfg, snapshot=None):
         print("[render] Calculando grafo, achados e notas...", flush=True)
         fnd, deps_json = _render_into(v, d)
         print(f"[render] Notas geradas: {len(v.written)} em {time.monotonic() - started:.1f}s", flush=True)
+        if getattr(v, "migrated", None):
+            print(f"[render] {len(v.migrated)} nota(s) mudaram de nome; status e anotações foram junto", flush=True)
         print("[render] Gravando derivados...", flush=True)
         derived.write_json("findings", fnd)
         derived.write_json("dependencies", deps_json)
@@ -245,21 +315,8 @@ def render(cfg, snapshot=None):
         derived.paths = [p for p in derived.paths if Path(p).exists()]
         secrets.assert_clean(list(v.written) + [p for p in derived.paths if p not in derived.verified], f"render {run_id}")
         print(f"[render] Segurança verificada em {time.monotonic() - started:.1f}s; publicando vault...", flush=True)
-        # publicação: troca a pasta do vault inteira (rename) e os derivados do run
-        final_dir.parent.mkdir(parents=True, exist_ok=True)
-        old = None
-        if final_dir.exists():
-            old = final_dir.parent / f".{final_dir.name}.dvinv-old-{os.getpid()}"
-            _rename_retry(final_dir, old)
-        try:
-            _rename_retry(stage_dir, final_dir)
-        except OSError:
-            if old:  # devolve o vault anterior
-                _rename_retry(old, final_dir)
-            raise
-        if old:
-            shutil.rmtree(old, ignore_errors=True)
-        v.derived_dir = derived.publish()
+        # publicação: troca a pasta do vault inteira (rename) e os derivados do run, juntos
+        v.derived_dir = publish_together(stage_dir, final_dir, derived)
         # AGENTS.md (bloco) + CLAUDE.md na raiz do vault; em modo repositório, README/.gitignore/.gitattributes
         v.agent_warnings = agents.update_root(cfg.vault_root, repo=getattr(cfg, "repo", False))
         v.graph_created = maps.graph_settings(Path(cfg.vault_root))  # cores por tipo no Graph view (se não existir)
@@ -867,6 +924,41 @@ GIT_FILE_WARN = 50_000_000
 WIN_REL_PATH_WARN = 190
 
 
+def publish_together(stage_dir, final_dir, derived):
+    """Publica o vault e os derivados do run como uma coisa só: os dois novos ou os dois anteriores.
+
+    Primeiro os anteriores vão para backup (rename), depois os novos entram no lugar. Qualquer falha no caminho
+    (pasta presa no Windows, disco) tira o que já entrou e devolve os backups; só com os dois publicados os
+    backups são apagados. Antes, o vault anterior era apagado antes de os derivados serem publicados, e uma
+    falha deixava o vault novo com os derivados velhos só no backup."""
+    final_dir.parent.mkdir(parents=True, exist_ok=True)
+    pid = os.getpid()
+    d_final = derived.final
+    moves = [(final_dir, final_dir.parent / f".{final_dir.name}.dvinv-old-{pid}"),
+             (d_final, d_final.parent / f".old-{d_final.name}-{pid}")]
+    backups, placed = [], []
+    try:
+        for cur, bak in moves:
+            if cur.exists():
+                _rename_retry(cur, bak)
+                backups.append((bak, cur))
+        for src, dst in ((stage_dir, final_dir), (derived.dir, d_final)):
+            _rename_retry(src, dst)
+            placed.append((dst, src))
+    except BaseException:
+        for dst, src in reversed(placed):  # o novo volta para a cópia de trabalho (descartada depois)
+            try:
+                _rename_retry(dst, src)
+            except BaseException:  # noqa: BLE001 — sem volta: sai do caminho para o anterior voltar
+                shutil.rmtree(dst, ignore_errors=True)
+        for bak, cur in reversed(backups):
+            _rename_retry(bak, cur)
+        raise
+    for bak, _ in backups:
+        shutil.rmtree(bak, ignore_errors=True)
+    return d_final
+
+
 def _rename_retry(src, dst, tries=6):
     """os.rename com novas tentativas: no Windows a troca da pasta falha (WinError 5/32) enquanto o antivírus,
     o Explorer ou um editor seguram um arquivo dela. Persistindo, explica o que fechar."""
@@ -884,6 +976,16 @@ GENERATED_FILES = {"Componentes.csv", "Dependências.csv", "Dependências ausent
                    "Candidatos a limpeza.csv", "Uso dos campos.csv",
                    "Matriz de Dependências.xlsx"}  # a planilha saiu na 0.6: some do vault no próximo render
 ORPHANS_NOTE = "Notas fora do inventário atual"
+
+
+FM_KEY_RE = re.compile(r"---\n(?:(?!---\n).*\n)*?chave: (.+)\n")  # só dentro do frontmatter
+
+
+def _has_curation_file(p):
+    try:
+        return _has_curation(Path(p).read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        return False
 
 
 def _has_curation(text):

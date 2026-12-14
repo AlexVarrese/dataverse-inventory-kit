@@ -89,6 +89,15 @@ def fontes(specs):
     dup = [lb for lb, n in labels.items() if n > 1]
     if dup:
         raise SystemExit(f"rótulo repetido: {', '.join(dup)} — use ROTULO=pasta em --vault")
+    # a mesma pasta com dois rótulos (ou por um atalho/caminho relativo) contaria cada componente como presente em
+    # duas unidades — reúso que não existe
+    por_pasta = {}
+    for lb, d in out:
+        por_pasta.setdefault(Path(d).resolve(), []).append(lb)
+    rep = [f"{', '.join(lbs)} ({p})" for p, lbs in por_pasta.items() if len(lbs) > 1]
+    if rep:
+        raise SystemExit(f"o mesmo vault entrou mais de uma vez: {'; '.join(rep)} — cada --vault deve ser uma "
+                         "unidade diferente")
     if not out:
         raise SystemExit("informe ao menos um --vault")
     return [Fonte(lb, d) for lb, d in out]

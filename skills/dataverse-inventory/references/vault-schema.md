@@ -14,7 +14,7 @@ arquivos e o diff do Git mostra só mudança real): a data e o `snapshot` ficam 
 | `tabela` | `Tabelas/` | `nome_logico`, `nome_exibicao`, `aliases`, `customizada`, `gerenciada`, `propriedade`, `tipo_tabela` (Standard/Virtual/Elastic/Activity), `registros`, `ultima_atividade` (data do registro criado ou alterado mais recente), `colunas_custom`, `colunas_total`, `relacionamentos`, `formularios`, `plugin_steps`, `processos`, `flows_que_tocam`, `achados`, `escopo`, `solucoes` |
 | `plugin-assembly` | `Plugins/` | `versao`, `isolamento`, `origem`, `gerenciado`, `tipos`, `steps`, `modificado` |
 | `plugin-step` | `Plugin Steps/` | `assembly` (link), `classe`, `handler`, `mensagem`, `tabela` (link), `estagio`, `modo`, `ordem`, `ativo`, `filtering`, `imagens`, `impersonando` |
-| `processo` | `Processos/<Workflows\|Business Rules\|Actions\|BPFs\|Cloud Flows\|Desktop Flows>/` | `categoria`, `tabela` (link), `ativo`, `modo`, `gatilho`, `conectores`, `hosts_http`, `proprietario`, `proprietario_desativado`, `modificado`, `criado`, `modificado_por`. Cloud flow e Action clássica: seção `## Contrato (entrada e saída)` (chamada, tabelas Entrada `Nome \| Tipo \| Obrigatório \| Descrição` e Saída `Nome \| Tipo \| Descrição`, respostas) |
+| `processo` | `Processos/<Workflows\|Business Rules\|Actions\|BPFs\|Cloud Flows\|Desktop Flows>/` | `categoria`, `tabela` (link), `ativo`, `modo`, `gatilho`, `conectores`, `hosts_http`, `proprietario`, `proprietario_desativado`, `modificado`, `criado`, `modificado_por`. Cloud flow e Action clássica: seção `## Contrato (entrada e saída)` (chamada, tabelas Entrada `Nome \| Tipo \| Obrigatório \| Descrição` e Saída `Nome \| Tipo \| Descrição` das respostas de sucesso, lista das respostas e `### Outras respostas (erro)`) |
 | `webresource` | `Web Resources/` | `tipo_arquivo`, `tamanho_bytes`, `funcoes`, `formularios`, `segredos`, `modificado` |
 | `customapi` | `Custom APIs/` | `binding`, `tabela` (link), `funcao`, `privada`, `plugin` |
 | `app` | `Apps/` | `subtipo` (model-driven / canvas / agente Copilot Studio), `nome_unico` |
@@ -115,9 +115,12 @@ aparece como "data de modificação". Primeira extração: a nota diz que não h
 
 - Corpo: tudo a partir da linha `%% dvinv:manual — … %%` é mantido.
 - Properties mantidas: `status`, `responsavel`, `decisao`, `prazo`, `revisado`, `tags_extra`.
+- A preservação segue a `chave` do componente, não o nome do arquivo: se o nome da nota muda (componente renomeado,
+  encurtamento do Windows, vault em outra pasta), status e anotação vão para a nota nova e a antiga sai.
 - O resto é regenerado. O render escreve numa cópia de trabalho (`<vault_root>/.dvinv-render-*`) e
-  troca a pasta `<vault_folder>` só no fim, depois da varredura de segredos; se falhar, o vault anterior
-  fica intacto. Edições feitas no vault *durante* o render se perdem (a cópia é tirada no início).
+  troca a pasta `<vault_folder>` e os derivados do run (`out/<amb>/_derived/<run_id>/`) juntos, só no fim, depois
+  da varredura de segredos; se qualquer troca falhar, os dois anteriores voltam. Edições feitas no vault *durante*
+  o render se perdem (a cópia é tirada no início).
 - Windows: o nome da nota encurta para o caminho absoluto (com a cópia de trabalho) caber em 259 caracteres;
   nome encurtado igual a outro ganha ` (n)`. Raiz longa demais: o render para e pede `vault_root` curto.
 - Notas de componentes que não aparecem na extração atual: **removidas** se não têm nada abaixo do marcador

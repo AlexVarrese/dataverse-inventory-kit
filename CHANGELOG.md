@@ -26,6 +26,25 @@ Origem pelo publisher (`scope.origem`, padrão ligado)
 - O escopo do manifest ganhou `origem`, `exclude_publishers` e `microsoft_publishers`: snapshot anterior não serve de
   base para `--completar`.
 
+Correções da revisão do PR #3
+- **Publicação conjunta do vault e dos derivados.** O render apagava o vault anterior antes de publicar os derivados
+  (`findings.json`, `dependencies.json`), e a troca dos derivados não tinha nova tentativa nem volta: uma falha
+  deixava o vault novo com os derivados anteriores só no backup. Agora os dois vão para backup, os dois novos entram,
+  e qualquer falha devolve os dois anteriores; os backups só são apagados com os dois publicados
+  (`publish_together`).
+- **Curadoria segue a chave do componente.** Status e anotação eram preservados pelo caminho do arquivo: quando o
+  nome da nota mudava (encurtamento do Windows, componente renomeado, vault em outra pasta), ficavam duas notas para a
+  mesma chave e a nova, usada pelos links, vinha sem curadoria. Agora a nota nova herda da antiga pelo `chave` do
+  frontmatter e a antiga sai; caminho que era de outro componente não passa a curadoria dele adiante. O render
+  avisa quantas notas mudaram de nome.
+- **Contrato do flow.** Tipo em lista (`["string", "null"]`), inclusive em item de array, derrubava o parser
+  (`TypeError`) e o flow perdia a análise inteira (gatilho, conectores, tabelas, estrutura). Agora vira
+  `String (ou nulo)`, e falha do contrato vira lacuna sem afetar o resto. A saída é só a das respostas de sucesso
+  (2xx ou status por expressão); campo com tipos diferentes entre elas mostra os dois (`Integer ou String`); as
+  respostas de erro ficam em `### Outras respostas (erro)`, com os próprios campos.
+- **Federação.** A mesma pasta em dois `--vault` (rótulos diferentes, caminho relativo ou pasta do ambiente e raiz)
+  contava cada componente como presente em duas unidades. Agora é recusada.
+
 Contrato de entrada e saída dos processos
 - Nota de cloud flow e de Action clássica ganha `## Contrato (entrada e saída)`: como o processo é chamado (HTTP com
   método e caminho, Power Apps V2/v1, manual/child flow, Copilot Studio, evento Dataverse com colunas de filtro,

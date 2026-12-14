@@ -281,16 +281,10 @@ class DerivedStaging:
             self.verified.add(p)
         return p
 
-    def publish(self):
-        final = self.root / self.run_id
-        old = None
-        if final.exists():
-            old = self.root / f".old-{self.run_id}-{os.getpid()}"
-            os.rename(final, old)
-        os.rename(self.dir, final)
-        if old:
-            shutil.rmtree(old, ignore_errors=True)
-        return final
+    @property
+    def final(self):
+        """Pasta publicada do run. A troca é feita junto com a do vault (render.obsidian.publish_together)."""
+        return self.root / self.run_id
 
     def discard(self):
         shutil.rmtree(self.dir, ignore_errors=True)

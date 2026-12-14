@@ -717,9 +717,16 @@ def check_catalog_index(cfg, snap, derived):
     for must in ("Validar tier", "AccountPre: Update of account", "contoso_/js/account.js", "Conta Principal",
                  "evento onchange", "controle PCF"):
         assert must in got, (must, got)  # business rule, filtering attribute, JS, evento e PCF no formulário
-    # federação: o mesmo vault como duas unidades → todo componente do escopo em comum, mesmo GUID
+    # federação: uma cópia do vault como segunda unidade → todo componente do escopo em comum, mesmo GUID
     from dvinv import federacao
-    fs = federacao.fontes([f"A={cfg.vault_dir}", f"B={cfg.vault_root}"])  # pasta do ambiente e raiz do vault
+    try:
+        federacao.fontes([f"A={cfg.vault_dir}", f"B={cfg.vault_root}"])
+        raise AssertionError("a mesma pasta entrou como duas unidades")
+    except SystemExit as e:
+        assert "o mesmo vault entrou mais de uma vez" in str(e), e
+    copia = Path(cfg.vault_root).parent / "vault-copia"
+    shutil.copytree(cfg.vault_dir, copia / "Dataverse" / cfg.vault_dir.name)
+    fs = federacao.fontes([f"A={cfg.vault_dir}", f"B={copia}"])  # pasta do ambiente e raiz de outro vault
     assert [f.label for f in fs] == ["A", "B"] and fs[0].extracao[:2] == "20", [(f.label, f.extracao) for f in fs]
     fed = federacao.federate(fs)
     assert fed["componentes"] and all(r[3] == 2 and r[5] in ("sim", "?") for r in fed["componentes"])

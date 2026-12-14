@@ -43,6 +43,9 @@ caso entra cada `Dataverse/<AMB>`).
 | Isto (ou algo com o mesmo nome) existe em outra unidade, e onde? | `dvinv.py onde-existe <alvo> --vault A=<pasta> --vault B=<pasta>` |
 | O que as unidades têm em comum? | `dvinv.py federar --vault A=<pasta> --vault B=<pasta> --saida Federação` |
 
+Cada `--vault` precisa ser uma unidade diferente: a mesma pasta duas vezes (outro rótulo, caminho relativo, pasta
+do ambiente e raiz do vault) é recusada, porque contaria cada componente como presente em duas unidades.
+
 `federar` grava, na pasta de saída (só estes arquivos, regravados a cada execução):
 
 - `00 Federação.md` — fontes (unidade, extração, componentes no escopo, exclusivos), resumo e soluções em comum.

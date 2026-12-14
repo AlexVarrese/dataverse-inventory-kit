@@ -81,7 +81,10 @@ def parse_flow(clientdata):
     triggers = definition.get("triggers") or {}
     if triggers:
         name, trig = next(iter(triggers.items()))
-        info["contract"] = flow_contract(definition, name, trig, clientdata)
+        try:  # contrato com defeito não pode derrubar a análise do resto do flow
+            info["contract"] = flow_contract(definition, name, trig, clientdata)
+        except Exception as e:  # noqa: BLE001
+            info["contract_error"] = f"{type(e).__name__}: {e}"
         info["trigger"] = classify_trigger(trig)
         op = ((trig.get("inputs") or {}).get("host") or {}).get("operationId")
         info["trigger_detail"] = f"{name} ({op})" if op else name
@@ -165,27 +168,43 @@ def _short(text, n=160):
     return t if len(t) <= n else t[:n - 1].rstrip() + "…"
 
 
+def json_type(t):
+    """`type` de JSON schema → rótulo. Aceita lista (`["string", "null"]`, comum no Power Automate)."""
+    if isinstance(t, list):
+        tipos = [x for x in t if isinstance(x, str) and x != "null"]
+        rot = " ou ".join(JSON_TYPE.get(x, x) for x in tipos) or "?"
+        return rot + (" (ou nulo)" if "null" in t and tipos else "")
+    return JSON_TYPE.get(t, t) if isinstance(t, str) and t else "?"
+
+
 def schema_fields(schema, out=False):
     """JSON schema (gatilho manual/HTTP, resposta) → [[nome, tipo, obrigatório, descrição]] (saída: sem obrigatório).
     O nome é a chave que vai no corpo; o título que a tela mostra fica na descrição."""
-    if not isinstance(schema, dict):
+    if not isinstance(schema, dict) or not isinstance(schema.get("properties"), dict):
         return []
-    req = {str(r) for r in schema.get("required") or [] if isinstance(r, str)}
+    req = schema.get("required")
+    req = {r for r in req if isinstance(r, str)} if isinstance(req, list) else set()
     rows = []
-    for k, p in (schema.get("properties") or {}).items():
+    for k, p in schema["properties"].items():
         p = p if isinstance(p, dict) else {}
-        t = p.get("type")
-        t = t[0] if isinstance(t, list) and t else t
-        tipo = JSON_TYPE.get(t, str(t) if t else "?")
+        tipo = json_type(p.get("type"))
         extra = p.get("format") or p.get("x-ms-content-hint")
-        if extra:
+        if isinstance(extra, str) and extra:
             tipo += f" ({extra})"
-        if tipo.startswith("Array") and isinstance(p.get("items"), dict) and p["items"].get("type"):
-            tipo += f" de {JSON_TYPE.get(p['items']['type'], p['items']['type'])}"
-        desc = " — ".join(x for x in (_short(p.get("title"), 80) if p.get("title") not in (None, k) else "",
+        items = p.get("items")
+        if tipo.startswith("Array") and isinstance(items, dict) and items.get("type"):
+            tipo += f" de {json_type(items['type'])}"
+        title = p.get("title")
+        desc = " — ".join(x for x in (_short(title, 80) if title not in (None, "", k) else "",
                                        _short(p.get("description"))) if x)
-        rows.append([k, tipo, desc] if out else [k, tipo, k in req, desc])
+        rows.append([str(k), tipo, desc] if out else [str(k), tipo, k in req, desc])
     return rows
+
+
+def _sucesso(status):
+    """Resposta de sucesso: 2xx, sem status ou status por expressão (não dá para saber antes de rodar)."""
+    s = str(status if status is not None else "").strip()
+    return not s.isdigit() or s.startswith("2")
 
 
 def flow_contract(definition, trig_name, trig, clientdata):
@@ -193,7 +212,7 @@ def flow_contract(definition, trig_name, trig, clientdata):
     trig = trig or {}
     kind = (trig.get("kind") or "").lower()
     inputs = trig.get("inputs") if isinstance(trig.get("inputs"), dict) else {}
-    c = {"chamada": None, "entrada": [], "saida": [], "respostas": [], "origem": None}
+    c = {"chamada": None, "entrada": [], "saida": [], "sucesso": [], "respostas": [], "origem": None}
     t = (trig.get("type") or "").lower()
     if t == "request":
         if kind == "powerapp":  # Power Apps (v1): os parâmetros são criados por "Perguntar no Power Apps"
@@ -225,8 +244,6 @@ def flow_contract(definition, trig_name, trig, clientdata):
             c["origem"] = "gatilho"
         else:
             c["chamada"] = f"Conector: {trig_name}" + (f" ({op})" if op else "")
-    seen = set()
-
     def walk(actions):
         for name, a in (actions or {}).items():
             if not isinstance(a, dict):
@@ -235,19 +252,29 @@ def flow_contract(definition, trig_name, trig, clientdata):
                 ai = a.get("inputs") if isinstance(a.get("inputs"), dict) else {}
                 fields = schema_fields(ai.get("schema"), out=True)
                 if not fields and isinstance(ai.get("body"), dict):  # sem esquema: só as chaves do corpo
-                    fields = [[k, "?", "chave do corpo"] for k in ai["body"]]
+                    fields = [[str(k), "?", "chave do corpo"] for k in ai["body"]]
+                st = ai.get("statusCode")
                 c["respostas"].append([name.replace("_", " "), (a.get("kind") or "Http"),
-                                       str(ai.get("statusCode", "")) or None, len(fields)])
-                for f in fields:
-                    if f[0] not in seen:
-                        seen.add(f[0])
-                        c["saida"].append(f)
+                                       str(st) if st not in (None, "") else None, fields])
             walk(a.get("actions"))
             walk((a.get("else") or {}).get("actions"))
             for case in (a.get("cases") or {}).values():
-                walk((case or {}).get("actions"))
+                walk((case or {}).get("actions") if isinstance(case, dict) else None)
             walk((a.get("default") or {}).get("actions"))
     walk((definition or {}).get("actions"))
+    # saída = respostas de sucesso; erro (4xx/5xx) fica separado em `respostas`. Campo com tipos diferentes entre
+    # respostas de sucesso (ramos do flow) mostra os dois.
+    por_nome = {}
+    for nome, _, st, fields in c["respostas"]:
+        if not _sucesso(st):
+            continue
+        c["sucesso"].append(nome)
+        for n, t, d in fields:
+            if n not in por_nome:
+                por_nome[n] = [n, t, d]
+                c["saida"].append(por_nome[n])
+            elif t not in por_nome[n][1].split(" ou "):
+                por_nome[n][1] += f" ou {t}"
     return c
 
 
@@ -351,6 +378,8 @@ def collect_processes(ctx):
                     raise RuntimeError("não retornado pela API")
                 cdata = d.get("clientdata") or ""
                 rec.update(parse_flow(cdata))
+                if rec.get("contract_error"):
+                    ctx.gap("processes", f"contrato do flow {w.get('name')}", rec.pop("contract_error"))
                 rec["tables"] = sorted({set_to_logical.get(t, t) for t in rec["tables"]})
                 rec["field_refs"] = field_refs(cdata, known_fields)
                 rec["envvar_refs"], rec["customapi_refs"] = named_refs(cdata)
@@ -370,9 +399,12 @@ def collect_processes(ctx):
                 rec["secret_hits"] = secrets.scan(text)
                 rec["envvar_refs"], rec["customapi_refs"] = named_refs(text)
                 if cat == 3:  # Action clássica: argumentos de entrada e saída do XAML
-                    ent, sai = xaml_arguments(d.get("xaml"))
-                    rec["contract"] = {"chamada": "Action (POST)", "mensagem": w.get("uniquename"), "entrada": ent,
-                                       "saida": sai, "respostas": [], "origem": "xaml"}
+                    try:
+                        ent, sai = xaml_arguments(d.get("xaml"))
+                        rec["contract"] = {"chamada": "Action (POST)", "mensagem": w.get("uniquename"), "entrada": ent,
+                                           "saida": sai, "sucesso": [], "respostas": [], "origem": "xaml"}
+                    except Exception as e:  # noqa: BLE001
+                        ctx.gap("processes", f"contrato de {w.get('name')}", e)
             except Exception as e:  # noqa: BLE001
                 ctx.gap("processes", f"definição de {w.get('name')}", e)
         if w.get("triggeronupdateattributelist"):
