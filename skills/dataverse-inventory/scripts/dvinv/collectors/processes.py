@@ -289,6 +289,14 @@ def classifica_respostas(respostas):
     return saida, sucesso, dinamicas
 
 
+def action_message(w):
+    """→ (nome da mensagem da Web API, veio do sdkmessage?). A mensagem da Action clássica é a do `sdkmessage`
+    ligado ao workflow (`contoso_Buscar`); o `uniquename` do workflow vem sem o prefixo do publicador e só serve
+    de reserva."""
+    sdk = fv(w, "_sdkmessageid_value")
+    return (sdk, True) if sdk else (w.get("uniquename"), False)
+
+
 XAML_PROP_RE = re.compile(r'<x:Property\s+Name="([^"]+)"\s+Type="(In|Out)Argument\(([^"]*)\)"\s*>(.*?)</x:Property>', re.S)
 XAML_ATTR_RE = re.compile(r'Argument(\w+)Attribute\s+Value="([^"]*)"')
 XAML_TYPE = {"x:String": "String", "x:Int32": "Integer", "x:Boolean": "Boolean", "s:DateTime": "DateTime",
@@ -324,9 +332,10 @@ def collect_processes(ctx):
     select = ("workflowid,name,uniquename,category,type,statecode,statuscode,mode,scope,primaryentity,ismanaged,"
               "createdon,modifiedon,triggeroncreate,triggerondelete,triggeronupdateattributelist,ondemand,"
               "subprocess,_ownerid_value,_modifiedby_value,description")
-    rows = c.get_all(
-        f"workflows?$select={select}&$expand=owninguser($select=fullname,domainname,isdisabled)"
-        "&$filter=type eq 1 or category eq 5")
+    # _sdkmessageid_value: na Action clássica, a mensagem da Web API (com o prefixo do publicador; o uniquename do
+    # workflow vem sem). Coluna recusada (versão/região): segue sem ela.
+    tail_ = "&$expand=owninguser($select=fullname,domainname,isdisabled)&$filter=type eq 1 or category eq 5"
+    rows = c.get_first_ok(f"workflows?$select={select},_sdkmessageid_value{tail_}", f"workflows?$select={select}{tail_}")
     set_to_logical = {t.get("entityset"): t["logical"] for t in ctx.data.get("tables", []) if t.get("entityset")}
     known_fields = {c["logical"] for t in ctx.data.get("tables", []) for c in t.get("columns", []) if c.get("custom")}
     # nativas (name, statuscode…) só pela referência estruturada do XAML: o nome solto daria ruído demais
@@ -412,8 +421,10 @@ def collect_processes(ctx):
                 if cat == 3:  # Action clássica: argumentos de entrada e saída do XAML
                     try:
                         ent, sai = xaml_arguments(d.get("xaml"))
-                        rec["contract"] = {"chamada": "Action (POST)", "mensagem": w.get("uniquename"), "entrada": ent,
-                                           "saida": sai, "sucesso": [], "respostas": [], "origem": "xaml"}
+                        msg, completa = action_message(w)
+                        rec["contract"] = {"chamada": "Action (POST)", "mensagem": msg, "mensagem_completa": completa,
+                                           "entrada": ent, "saida": sai, "sucesso": [], "respostas": [],
+                                           "origem": "xaml"}
                     except Exception as e:  # noqa: BLE001
                         ctx.gap("processes", f"contrato de {w.get('name')}", e)
             except Exception as e:  # noqa: BLE001

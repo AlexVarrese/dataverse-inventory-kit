@@ -2246,5 +2246,58 @@ class TestConferirPublicacao(unittest.TestCase):
             self.assertEqual(cli.main(["conferir", "--antes", str(antes), "--depois", str(cfg.vault_dir)]), 1)
 
 
+class TestMensagemDaActionEVersaoDoKit(unittest.TestCase):
+    """Mensagem da Action clássica com o prefixo do publicador; versão do kit e extras efetivos no vault."""
+
+    def test_mensagem_da_action_vem_do_sdkmessage(self):
+        from dvinv.collectors.processes import action_message
+        from dvinv.render.obsidian import contract_block
+        com = {"uniquename": "Buscar", "_sdkmessageid_value@OData.Community.Display.V1.FormattedValue": "contoso_Buscar"}
+        self.assertEqual(action_message(com), ("contoso_Buscar", True))
+        self.assertEqual(action_message({"uniquename": "Buscar"}), ("Buscar", False))
+        md = "\n".join(contract_block({"chamada": "Action (POST)", "mensagem": "contoso_Buscar", "mensagem_completa": True,
+                                       "entrada": [], "saida": []}))
+        self.assertIn("- Mensagem: `contoso_Buscar`\n", md)
+        md = "\n".join(contract_block({"chamada": "Action (POST)", "mensagem": "Buscar", "entrada": [], "saida": []}))
+        self.assertIn("- Mensagem: `Buscar` (nome do workflow, sem o prefixo do publicador", md,
+                      "snapshot anterior (sem mensagem_completa): avisa")
+
+    def test_consulta_pede_o_sdkmessage_e_segue_sem_ele_se_recusado(self):
+        from dvinv.collectors import processes
+        pedidos = []
+
+        class C:
+            def get_first_ok(self, *paths):
+                pedidos.extend(paths)
+                raise RuntimeError("parar aqui")
+        ctx = type("Ctx", (), {"client": C(), "scope": None, "cfg": None, "data": {}})()
+        with self.assertRaises(RuntimeError):
+            processes.collect_processes(ctx)
+        self.assertIn(",_sdkmessageid_value&", pedidos[0])
+        self.assertNotIn("_sdkmessageid_value", pedidos[1])
+
+    def test_extras_efetivos_e_versao_no_vault(self):
+        from dvinv import __version__
+        from dvinv.config import effective_extras
+        self.assertEqual(__version__, "0.6.0")
+        self.assertEqual(effective_extras({}), [])
+        self.assertEqual(effective_extras({"users": True}), ["usuarios"], "dado pessoal conta com qualquer opção dele")
+        self.assertEqual(effective_extras({"storage": True, "solution_history": True}), ["armazenamento", "historico"])
+        env = Env()
+        self.addCleanup(env.close)
+        cfg = env.cfg()
+        cfg.deep["users"] = True  # ligado pelo ajuste fino, sem `extras:` (como no vault de 14/12)
+        _, manifest, _ = env.extract(cfg)
+        self.assertEqual(manifest["kit_version"], "0.6.0")
+        self.assertIn("usuarios", manifest["extras_efetivos"])
+        env.render(cfg)
+        amb = (cfg.vault_dir / "01 Ambiente.md").read_text(encoding="utf-8")
+        self.assertIn("versao_kit: 0.6.0", amb)
+        self.assertIn("> [!warning] Dado pessoal coletado", amb)
+        self.assertIn("ligado pelo ajuste fino `deep:`", amb)
+        self.assertRegex(amb, r"extras:\n(- .+\n)*- usuarios\n")
+        self.assertIn("versao_kit: 0.6.0", (cfg.vault_dir / "00 Índice.md").read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

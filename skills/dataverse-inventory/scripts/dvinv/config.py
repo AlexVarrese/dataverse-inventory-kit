@@ -56,6 +56,18 @@ EXTRAS = {
 }
 EXTRA_ALIASES = {"saúde": "saude", "histórico": "historico", "binários": "binarios", "usuários": "usuarios"}
 
+
+def effective_extras(deep):
+    """Extras de fato ligados, pelas opções `deep` (o extra pode vir de `extras:` ou do ajuste fino `deep:`).
+    Um extra conta quando todas as opções dele estão ligadas; `usuarios` (dado pessoal) conta com qualquer uma."""
+    deep = deep or {}
+    out = []
+    for name, flags in EXTRAS.items():
+        on = [bool(deep.get(f)) for f in flags]
+        if (any(on) if name == "usuarios" else all(on)):
+            out.append(name)
+    return out
+
 # Perfis de coleta. `metadata_only` = só metadados de customização: desliga (e trava, mesmo com
 # extras) toda coleta que lê CONTEÚDO (código, definições, binários) ou REGISTROS de negócio/log.
 # Ficam permitidos: record_counts (contagem agregada por tabela, sem ler registro), form_events

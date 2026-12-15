@@ -108,7 +108,8 @@ def contract_block(c):
         c["saida"], c["sucesso"], c["dinamicas"] = classifica_respostas(resp)
     b = ["", "## Contrato (entrada e saída)", "", f"- Chamada: {c.get('chamada') or '—'}"]
     if c.get("mensagem"):  # Action clássica: o nome da mensagem é o que vai na URL da Web API
-        b += [f"- Mensagem: `{c['mensagem']}`"]
+        b += [f"- Mensagem: `{c['mensagem']}`" + ("" if c.get("mensagem_completa", False) else
+              " (nome do workflow, sem o prefixo do publicador: confirme o nome da mensagem)")]
     if c.get("origem") == "inferido":
         b += ["- Entrada inferida das referências `triggerBody()` (gatilho Power Apps v1 não tem esquema)"]
     b += ["", "### Entrada", "", mdtable(["Nome", "Tipo", "Obrigatório", "Descrição"],
@@ -1983,13 +1984,24 @@ def write_environment(v, d, manifest):
     b += ["## Soluções", "", mdtable(["Solução", "Versão", "Gerenciada", "Publisher", "Componentes"],
           [[v.link("solution", s["uniquename"], s["uniquename"], in_table=True), s.get("version"), s.get("managed"),
             s.get("publisher"), s.get("component_total")] for s in d.get("solutions") or []])]
-    b += ["## Coleta", "", "**Extras:** " + (", ".join(f"`{x}`" for x in manifest.get("extras") or []) or
-                                     "nenhum (só o núcleo: tudo o que é customizado e o uso)"), "",
+    from ..config import effective_extras
+    efetivos = manifest.get("extras_efetivos")
+    if efetivos is None:  # snapshot de versão anterior do kit: calcula pelas opções gravadas
+        efetivos = effective_extras(manifest.get("deep"))
+    b += ["## Coleta", ""]
+    if "usuarios" in efetivos:
+        b += ["> [!warning] Dado pessoal coletado: lista nominal de usuários (`Usuários/`, extra `usuarios`" +
+              ("" if "usuarios" in (manifest.get("extras") or []) else ", ligado pelo ajuste fino `deep:`") +
+              "). Só com acordo do cliente; o vault com essa pasta é dado pessoal.", ""]
+    b += ["**Extras:** " + (", ".join(f"`{x}`" for x in efetivos) or
+                           "nenhum (só o núcleo: tudo o que é customizado e o uso)")
+          + (f" · versão do kit {manifest['kit_version']}" if manifest.get("kit_version") else ""), "",
           mdtable(["Opção (deep)", "Ligada"], list((manifest.get("deep") or {}).items())),
           "## Tempo por coletor (s)", "", mdtable(["Coletor", "s"], list((manifest.get("timings_s") or {}).items()))]
     v.write(f"{v.folder}/01 Ambiente", {"tipo": "secao", "url": env.get("url"), "versao": env.get("version"),
                                         "snapshot": manifest.get("run_id"), "perfil": manifest.get("profile") or "padrao",
-                                        "extras": manifest.get("extras") or [], "tags": v.tags("secao")}, "\n".join(b))
+                                        "extras": efetivos, "versao_kit": manifest.get("kit_version"),
+                                        "tags": v.tags("secao")}, "\n".join(b))
 
 
 CHANGES_LIST_MAX = 200  # itens por lista na nota de mudanças; a lista completa vai para Mudanças.csv
@@ -2128,4 +2140,5 @@ def write_index(v, d, manifest, fnd, has_catalog=False, chg=None):
          "## Tabelas", "", f"![[{v.folder}/Bases/Tabelas.base]]", "",
          "## Automação", "", f"![[{v.folder}/Bases/Automações.base]]", ""]
     v.write(f"{v.folder}/00 Índice", {"tipo": "indice", "snapshot": manifest.get("run_id"),
-                                      "extraido_em": manifest.get("extracted_at"), "tags": v.tags("indice")}, "\n".join(b))
+                                      "extraido_em": manifest.get("extracted_at"), "versao_kit": manifest.get("kit_version"),
+                                      "tags": v.tags("indice")}, "\n".join(b))
