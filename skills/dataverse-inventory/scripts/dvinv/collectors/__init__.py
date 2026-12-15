@@ -138,6 +138,16 @@ def _scope_signature(cfg):
             "microsoft_publishers": list(getattr(cfg, "microsoft_publishers", []) or [])}
 
 
+def config_effective_extras(deep):
+    from ..config import effective_extras
+    return effective_extras(deep)
+
+
+def _kit_version():
+    from .. import __version__
+    return __version__
+
+
 def plan_base(ctx, base_dir, requested):
     """Lê o snapshot base de `--completar` e decide o que roda e o que é herdado.
 
@@ -309,6 +319,8 @@ def run(ctx, only=None, base=None):
             "only": requested,
             "base": base.name if base_m is not None else None,
             "extras": list(getattr(ctx.cfg, "extras", []) or []),
+            "extras_efetivos": config_effective_extras(ctx.cfg.deep),
+            "kit_version": _kit_version(),
             "scope": _scope_signature(ctx.cfg),
             "scope_breakdown": ctx.scope.breakdown(),
             "scope_excluded_microsoft": ctx.scope.excluded_summary(),

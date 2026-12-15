@@ -26,6 +26,18 @@ Origem pelo publisher (`scope.origem`, padrão ligado)
 - O escopo do manifest ganhou `origem`, `exclude_publishers` e `microsoft_publishers`: snapshot anterior não serve de
   base para `--completar`.
 
+Mensagem da Action, versão do kit e extras efetivos
+- **Mensagem da Action clássica com o prefixo do publicador.** O contrato gravava o `uniquename` do workflow, que
+  vem sem o prefixo (`buscar` em vez de `contoso_buscar`), e a URL montada com ele não existe na Web API. Agora a
+  mensagem vem do `sdkmessage` ligado ao workflow (`_sdkmessageid_value`); se o ambiente recusar a coluna, a
+  consulta segue sem ela e a nota avisa que o nome é o do workflow, sem prefixo (também para snapshot anterior).
+- **Versão do kit no vault.** `__version__` passou a 0.6.0 (estava em 0.4.0) e é gravada no manifesto
+  (`kit_version`) e no frontmatter de `00 Índice` e `01 Ambiente` (`versao_kit`).
+- **Extras efetivos.** `01 Ambiente` mostrava só o que veio em `extras:`; extra ligado pelo ajuste fino `deep:`
+  (ex. `deep.users`) não aparecia, e o vault tinha `Usuários/` com `extras: []`. Agora lista os extras de fato
+  ligados (`extras_efetivos` no manifesto; snapshot anterior calcula pelas opções gravadas) e, com dado pessoal
+  coletado, abre com um aviso.
+
 Revisão do PR #8
 - **Redirecionamento ocupado por outro componente avisa.** Se o caminho era um redirecionamento (para o componente
   que agora está em outro nome) e um terceiro componente passa a ocupá-lo, a identidade anterior é o `para` do
